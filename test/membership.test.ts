@@ -58,3 +58,15 @@ test("your own user wins over another account merged into you in the same office
   assert.equal(chooseMembership([other, mine]).id, "mine");
   assert.equal(chooseMembership([{ ...other, mine: undefined }], "a").id, "other");
 });
+
+test("chooseMembership: a normal account wins over a hidden extra account in the same office", () => {
+  const extra = { officeId: "A", active: true, hidden: true };
+  const normal = { officeId: "A", active: true, hidden: false };
+  assert.equal(chooseMembership([extra, normal], "A"), normal);
+});
+
+test("chooseMembership: a hidden extra account is used when it is the only active one", () => {
+  const extra = { officeId: "A", active: true, hidden: true };
+  const left = { officeId: "A", active: false };
+  assert.equal(chooseMembership([left, extra], "A"), extra);
+});
