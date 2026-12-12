@@ -59,3 +59,29 @@ test("does not take a key that is another current office", () => {
   const db = makeDb();
   assert.equal(adoptLegacyOffice(db, { name: "TRY Dig", id: "2263" }, ["1", "2"], ["Oslo"], hash), undefined);
 });
+
+test("still adopts when many legacy rows are people who left", () => {
+  const db = makeDb();
+  const rows: Record<string, ReturnType<typeof row>> = {};
+  for (let i = 0; i < 8; i++) rows[`Active ${i}`] = row(String(100 + i));
+  for (let i = 0; i < 12; i++) rows[`Gone ${i}`] = { ...row(String(200 + i)), lifecycle: "left" as never };
+  rows["Active 0"].hidden = true;
+  (db.offices as Record<string, unknown>).Legacy = rows;
+  const fetched = Array.from({ length: 8 }, (_, i) => String(100 + i));
+  assert.equal(adoptLegacyOffice(db, { name: "Tre", id: "10480" }, fetched, ["TRY Dig"], hash), "Legacy");
+  assert.equal((db.offices as never as Record<string, typeof rows>).Tre["Active 0"].hidden, true);
+});
+
+test("adopts into an office that already has rows, keeping hidden flags and merges", () => {
+  const db = makeDb();
+  const offices = db.offices as unknown as Record<string, Record<string, ReturnType<typeof row>>>;
+  offices["Tre"] = { Cy: row("3"), New: row("5") };
+  (db.overrides.canonicalMappings as Record<string, string>)["TRE:Cy"] = "canon_x";
+  offices.TRE.Cy.hidden = true;
+  assert.equal(adoptLegacyOffice(db, { name: "Tre", id: "10480" }, ["3", "5"], ["TRY Dig"], hash), "TRE");
+  assert.equal(offices.TRE, undefined);
+  assert.equal(offices.Tre.Cy.hidden, true);
+  assert.ok(offices.Tre.New);
+  assert.ok(offices.Tre.Di, "legacy row for someone no longer listed is kept");
+  assert.equal(db.overrides.canonicalMappings["Tre:Cy"], "canon_x");
+});

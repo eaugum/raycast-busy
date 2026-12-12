@@ -7,8 +7,10 @@ import type { Database } from "./store";
  * and renames it, so hidden users and merge rules are kept.
  *
  * A key matches when its rows were fetched from the office's workspace
- * (`raw.workspaceId`) or most of its user IDs are in `apiUserIds` (user IDs are
- * unique across Busy). Returns the old key that was renamed, if any.
+ * (`raw.workspaceId`) or most of its still-listed users (active rows; people who
+ * left are no longer returned) are in `apiUserIds`. User IDs are unique across Busy.
+ * If the office already has rows from an earlier refresh, the old rows are merged
+ * into them so hidden flags and merges are kept. Returns the old key, if any.
  */
 export function adoptLegacyOffice(
   db: Database,
@@ -17,18 +19,19 @@ export function adoptLegacyOffice(
   otherOfficeNames: string[],
   hash: (value: string, prefix: string) => string,
 ): string | undefined {
-  if (db.offices[office.name]) return undefined;
   const taken = new Set(otherOfficeNames);
   const fetched = new Set(apiUserIds);
 
   let best: { key: string; score: number } | undefined;
   for (const [key, users] of Object.entries(db.offices)) {
-    if (taken.has(key)) continue;
+    if (taken.has(key) || key === office.name) continue;
     const rows = Object.values(users);
     if (rows.length === 0) continue;
     const fromWorkspace = rows.filter((r) => String(r.raw?.workspaceId ?? "") === office.id).length;
+    const listed = rows.filter((r) => r.lifecycle === "active");
     const shared = rows.filter((r) => fetched.has(r.id)).length;
-    const score = Math.max(fromWorkspace, shared) / rows.length;
+    const expected = Math.max(1, Math.min(listed.length || rows.length, fetched.size));
+    const score = Math.max(fromWorkspace / rows.length, shared / expected);
     if (score >= 0.5 && (!best || score > best.score)) best = { key, score };
   }
   if (!best) return undefined;
@@ -39,10 +42,12 @@ export function adoptLegacyOffice(
 
 function renameOffice(db: Database, from: string, to: string, hash: (value: string, prefix: string) => string): void {
   const rows = db.offices[from];
-  db.offices[to] = rows;
+  const existing = db.offices[to];
+  if (existing) mergeRows(existing, rows);
+  else db.offices[to] = rows;
   delete db.offices[from];
   if (db.refreshedAt[from] !== undefined) {
-    db.refreshedAt[to] = db.refreshedAt[from];
+    if (!existing) db.refreshedAt[to] = db.refreshedAt[from];
     delete db.refreshedAt[from];
   }
   if (db.lastActiveOffice === from) db.lastActiveOffice = to;
@@ -50,7 +55,8 @@ function renameOffice(db: Database, from: string, to: string, hash: (value: stri
   // "Office:Name" merge rules.
   for (const key of Object.keys(db.overrides.canonicalMappings)) {
     if (!key.startsWith(`${from}:`)) continue;
-    db.overrides.canonicalMappings[`${to}:${key.slice(from.length + 1)}`] = db.overrides.canonicalMappings[key];
+    const target = `${to}:${key.slice(from.length + 1)}`;
+    db.overrides.canonicalMappings[target] ??= db.overrides.canonicalMappings[key];
     delete db.overrides.canonicalMappings[key];
   }
 
@@ -75,5 +81,22 @@ function renameOffice(db: Database, from: string, to: string, hash: (value: stri
   }
   for (const [key, value] of Object.entries(db.overrides.canonicalMappings)) {
     if (value in changed) db.overrides.canonicalMappings[key] = changed[value];
+  }
+}
+
+/** Folds legacy rows into the office's current rows: your choices win, leavers are kept. */
+function mergeRows(current: Database["offices"][string], legacy: Database["offices"][string]): void {
+  const byId = new Map(Object.values(current).map((row) => [row.id, row]));
+  for (const [name, old] of Object.entries(legacy)) {
+    const row = byId.get(old.id);
+    if (!row) {
+      current[name] ??= old;
+      continue;
+    }
+    row.hidden = row.hidden || old.hidden;
+    row.reviewed = row.reviewed ?? old.reviewed;
+    row.manual = row.manual ?? old.manual;
+    const former = new Set([...(row.formerNames ?? []), ...(old.formerNames ?? [])]);
+    if (former.size) row.formerNames = [...former].sort();
   }
 }

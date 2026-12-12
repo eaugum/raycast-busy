@@ -119,6 +119,9 @@ export async function refreshAllOffices(onProgress?: (message: string) => void):
       failed.push(office.name);
     }
   }
+  const names = new Set(offices.map((o) => o.name));
+  const orphaned = Object.keys((await loadDatabase()).offices).filter((name) => !names.has(name));
+  if (orphaned.length) console.warn(`Legacy office keys match no Busy workspace: ${orphaned.join(", ")}`);
   if (!startOffice && ordered.length) {
     await updateDatabase((db) => {
       db.lastActiveOffice = ordered[ordered.length - 1].name;
