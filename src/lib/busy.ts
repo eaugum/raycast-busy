@@ -258,9 +258,13 @@ async function refreshEverything(
       ? getDefaultOffice(await loadDatabase(), offices, active?.id)
       : await ensureDefaultOffice(active?.id);
     const today = localDate(new Date());
+    // In the background, you using the extension (even switching workspace) stops the run,
+    // and Busy is then left where you put it.
+    const usedAtStart = lastUsedAt();
 
     let total = 0;
     const failed = await runRefreshLoop(offices, home?.id ?? "", {
+      shouldStop: background ? () => lastUsedAt() !== usedAtStart : undefined,
       onStart: (office, index, count) => {
         lock = String(Date.now()); // still alive: a long run must not look stale
         state.set(LOCK_KEY, lock);

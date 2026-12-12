@@ -49,3 +49,36 @@ test("runRefreshLoop: an error switching back to the default office propagates a
   assert.equal(r.switched.at(-1), "Oslo");
   assert.ok(r.fetched.includes("Bergen"));
 });
+
+test("runRefreshLoop: shouldStop before an office stops the loop and skips the switch back", async () => {
+  const r = recorder();
+  let calls = 0;
+  // Stops before the second office.
+  const failed = await runRefreshLoop(offices, "1", { ...r.deps, shouldStop: () => ++calls > 1 });
+  assert.deepEqual(failed, []);
+  assert.deepEqual(r.fetched, ["Riga"]);
+  assert.deepEqual(r.switched, ["Riga"]);
+});
+
+test("runRefreshLoop: shouldStop after the last office skips the switch back", async () => {
+  const r = recorder();
+  let calls = 0;
+  // Three offices: false before each, true before the final switch back.
+  await runRefreshLoop(offices, "2", { ...r.deps, shouldStop: () => ++calls > 3 });
+  assert.deepEqual(r.fetched, ["Oslo", "Bergen", "Riga"]);
+  assert.deepEqual(r.switched, ["Oslo", "Bergen", "Riga"]);
+});
+
+test("runRefreshLoop: shouldStop that stays false switches back as before", async () => {
+  const r = recorder();
+  await runRefreshLoop(offices, "1", { ...r.deps, shouldStop: () => false });
+  assert.deepEqual(r.switched, ["Riga", "Bergen", "Oslo", "Oslo"]);
+});
+
+test("runRefreshLoop: shouldStop before the first office does nothing at all", async () => {
+  const r = recorder();
+  const failed = await runRefreshLoop(offices, "1", { ...r.deps, shouldStop: () => true });
+  assert.deepEqual(failed, []);
+  assert.deepEqual(r.switched, []);
+  assert.deepEqual(r.fetched, []);
+});
