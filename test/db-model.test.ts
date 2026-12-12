@@ -136,12 +136,23 @@ test("a merge you made on one of your users takes the others along", () => {
   assert.equal(people[0].memberships.length, 3);
 });
 
-test('other people with a "z " name stay hidden', () => {
+test(`"z " users are kept out of the list but join the person with the same name`, () => {
   const db = {
     ...emptyDatabase(),
-    offices: { Oslo: mergeOfficeUsers(undefined, [{ id: 4, displayName: "z Old", active: true }]) },
+    offices: {
+      Oslo: mergeOfficeUsers(undefined, [{ id: 4, displayName: "z Old", active: true }]),
+      Tre: mergeOfficeUsers(undefined, [
+        { id: 5, displayName: "Kari Berg", active: true },
+        { id: 6, displayName: "z Kari Berg", active: true },
+      ]),
+    },
   };
-  assert.equal(buildPeople(db, offices).length, 0);
+  const people = buildPeople(db, offices);
+  const old = people.find((p) => p.displayName === "z Old")!;
+  assert.equal(old.isVisible, false);
+  const kari = people.find((p) => p.displayName === "Kari Berg")!;
+  assert.equal(kari.isVisible, true);
+  assert.deepEqual(kari.memberships.map((m) => m.userId).sort(), ["5", "6"]);
 });
 
 test("office tags leave out an old user when the person has an active one in that office", () => {
