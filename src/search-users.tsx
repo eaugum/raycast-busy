@@ -95,8 +95,10 @@ export default function SearchUsers() {
       }
     },
   });
-  const activeOffice = live.data?.name ?? db?.lastActiveOffice;
-  const activeOfficeId = live.data?.id ?? (activeOffice ? officeByName(activeOffice)?.id : undefined);
+  // The saved office, not live.data: opening a person in another office switches Busy and saves
+  // it, while Raycast keeps this list open (and live.data unchanged) when the window reopens.
+  const activeOffice = db?.lastActiveOffice ?? live.data?.name;
+  const activeOfficeId = activeOffice ? officeByName(activeOffice)?.id : undefined;
 
   function reload() {
     revalidate();
@@ -294,7 +296,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
             <Action
               title={main.office === activeOffice ? "Open in Busy" : `Switch to ${main.office} and Open`}
               icon={Icon.Calendar}
-              onAction={() => openMembership(main)}
+              onAction={() => openMembership(main).then(reload)}
             />
             {person.memberships.length > 1 && (
               <ActionPanel.Submenu
@@ -307,7 +309,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
                     key={`${m.office}:${m.userId}`}
                     title={`${m.office} (${m.userId})`}
                     icon={m.office === activeOffice ? Icon.CheckCircle : Icon.Building}
-                    onAction={() => openMembership(m)}
+                    onAction={() => openMembership(m).then(reload)}
                   />
                 ))}
               </ActionPanel.Submenu>
