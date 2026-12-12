@@ -1,7 +1,8 @@
 import { Action, ActionPanel, Color, Icon, List, Toast, confirmAlert, showToast, Keyboard } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { openMembership } from "./lib/busy";
-import { getOffices, timelineUrl } from "./lib/config";
+import { timelineUrl } from "./lib/config";
+import { getOffices } from "./lib/offices";
 import { Membership, OfficeUser, loadDatabase, updateDatabase } from "./lib/store";
 
 /** Active in Busy, not hidden and not yet kept by you. */

@@ -4,7 +4,9 @@ import { existsSync } from "fs";
 import { appendFile, mkdir, readFile, rename, writeFile } from "fs/promises";
 import { join } from "path";
 import { BusyApiUser } from "./api";
-import { Office, getOffices } from "./config";
+import type { Office } from "./config";
+import { getOffices } from "./offices";
+import { pickDefaultOfficeId } from "./membership";
 
 export type Lifecycle = "active" | "inactive" | "left" | "unknown";
 
@@ -45,6 +47,10 @@ export interface Database {
   refreshedAt: Record<string, string>;
   /** Office that was active in Busy the last time we checked. */
   lastActiveOffice?: string;
+  /** Workspace ID of the office you land in and go back to. */
+  defaultOfficeId?: string;
+  /** The one-time "Default office set" toast has been shown. */
+  defaultOfficeNotified?: boolean;
 }
 
 export interface Membership {
@@ -107,6 +113,20 @@ export async function updateDatabase(change: (db: Database) => void | Promise<vo
   await change(db);
   await saveDatabase(db);
   return db;
+}
+
+/** The default office: your saved choice if it still exists, else the active one, else the first. */
+export function getDefaultOffice(db: Database, offices: Office[], activeId?: string): Office | undefined {
+  const id = pickDefaultOfficeId(
+    offices.map((o) => o.id),
+    db.defaultOfficeId,
+    activeId,
+  );
+  return offices.find((o) => o.id === id);
+}
+
+export function setDefaultOffice(db: Database, officeId: string): void {
+  db.defaultOfficeId = officeId;
 }
 
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");

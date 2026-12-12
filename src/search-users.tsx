@@ -13,7 +13,8 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useMemo, useState } from "react";
-import { getOffices, timelineUrl } from "./lib/config";
+import { timelineUrl } from "./lib/config";
+import { getOffices, officeByName } from "./lib/offices";
 import { hasData, idText, openMembership, preferredMembership, refreshActiveOffice, runRefreshAll } from "./lib/busy";
 import {
   Database,
@@ -49,6 +50,7 @@ export default function SearchUsers() {
     onError: (error) => console.error(error),
   });
   const activeOffice = live.data?.name ?? db?.lastActiveOffice;
+  const activeOfficeId = live.data?.id ?? (activeOffice ? officeByName(activeOffice)?.id : undefined);
 
   const people = useMemo(() => (db ? buildPeople(db) : []), [db]);
   const visible = useMemo(() => filterPeople(people, filter), [people, filter]);
@@ -60,7 +62,7 @@ export default function SearchUsers() {
     await showToast({ style: Toast.Style.Success, title: message });
   }
 
-  const shared = { db, activeOffice, showDetail, setShowDetail, change, reload: revalidate, people };
+  const shared = { db, activeOffice, activeOfficeId, showDetail, setShowDetail, change, reload: revalidate, people };
 
   return (
     <List
@@ -141,14 +143,25 @@ interface ItemProps {
   db?: Database;
   people: Person[];
   activeOffice?: string;
+  activeOfficeId?: string;
   showDetail: boolean;
   setShowDetail: (fn: (v: boolean) => boolean) => void;
   change: (run: (db: Database) => void, message: string) => Promise<void>;
   reload: () => void;
 }
 
-function PersonItem({ person, db, people, activeOffice, showDetail, setShowDetail, change, reload }: ItemProps) {
-  const main = preferredMembership(person, activeOffice);
+function PersonItem({
+  person,
+  db,
+  people,
+  activeOffice,
+  activeOfficeId,
+  showDetail,
+  setShowDetail,
+  change,
+  reload,
+}: ItemProps) {
+  const main = preferredMembership(person, db, activeOfficeId);
   const isHidden = person.memberships.every((m) => m.user.hidden);
   const isMerged = person.memberships.some((m) => db?.overrides.canonicalMappings[`${m.office}:${m.name}`]);
 
@@ -177,7 +190,7 @@ function PersonItem({ person, db, people, activeOffice, showDetail, setShowDetai
       icon={person.isMe ? Icon.PersonCircle : Icon.Person}
       keywords={[...person.previousNames, ...person.sourceNames, ...person.memberships.map((m) => m.userId)]}
       accessories={accessories}
-      detail={<PersonDetail person={person} activeOffice={activeOffice} db={db} />}
+      detail={<PersonDetail person={person} activeOffice={activeOffice} activeOfficeId={activeOfficeId} db={db} />}
       actions={
         <ActionPanel>
           <ActionPanel.Section>
@@ -373,8 +386,18 @@ const RAW_LABELS: Record<string, string> = {
 };
 const RAW_SKIP = new Set(["id", "displayName", "active", "workspaceId", "accountId"]);
 
-function PersonDetail({ person, activeOffice, db }: { person: Person; activeOffice?: string; db?: Database }) {
-  const main = preferredMembership(person, activeOffice);
+function PersonDetail({
+  person,
+  activeOffice,
+  activeOfficeId,
+  db,
+}: {
+  person: Person;
+  activeOffice?: string;
+  activeOfficeId?: string;
+  db?: Database;
+}) {
+  const main = preferredMembership(person, db, activeOfficeId);
   const raw = main.user.raw ?? {};
   const known = Object.entries(raw).filter(([k]) => RAW_LABELS[k]);
   const other = Object.entries(raw).filter(([k]) => !RAW_LABELS[k] && !RAW_SKIP.has(k));

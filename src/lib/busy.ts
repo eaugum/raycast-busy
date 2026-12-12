@@ -1,7 +1,22 @@
 import { Toast, open, showHUD, showToast } from "@raycast/api";
 import { fetchActiveOffice, fetchWorkspaceUsers, switchToOffice } from "./api";
-import { Office, getOffices, officeByName, timelineUrl } from "./config";
-import { Database, Membership, Person, mergeOfficeUsers, nowIso, recordChanges, updateDatabase } from "./store";
+import { Office, timelineUrl } from "./config";
+import { adoptLegacyOffice } from "./legacy-offices";
+import { chooseMembership } from "./membership";
+import { ensureOffices, getOffices, officeByName, syncOffices } from "./offices";
+import {
+  Database,
+  Membership,
+  Person,
+  getDefaultOffice,
+  loadDatabase,
+  mergeOfficeUsers,
+  nowIso,
+  recordChanges,
+  setDefaultOffice,
+  stableHash,
+  updateDatabase,
+} from "./store";
 
 /** Asks Busy which office is active and remembers it for offline use. */
 export async function getActiveOffice(): Promise<Office | undefined> {
@@ -22,10 +37,40 @@ export async function switchOffice(office: Office): Promise<boolean> {
   return switched;
 }
 
-async function applyOfficeUsers(office: Office): Promise<number> {
+/**
+ * The default office, picked on first need when none is saved and you have several:
+ * the active office, once, with a toast saying where to change it.
+ */
+export async function ensureDefaultOffice(activeId?: string): Promise<Office | undefined> {
+  const offices = await ensureOffices();
+  const db = await loadDatabase();
+  const office = getDefaultOffice(db, offices, activeId);
+  if (!office || offices.length < 2 || offices.some((o) => o.id === db.defaultOfficeId)) return office;
+
+  await updateDatabase((d) => {
+    setDefaultOffice(d, office.id);
+    d.defaultOfficeNotified = true;
+  });
+  if (!db.defaultOfficeNotified) {
+    await showToast({
+      style: Toast.Style.Success,
+      title: `Default office set to ${office.name}. Change it in Switch Busy Workspace.`,
+    });
+  }
+  return office;
+}
+
+async function applyOfficeUsers(office: Office, offices: Office[]): Promise<number> {
   const users = await fetchWorkspaceUsers(office.id);
   let count = 0;
   await updateDatabase(async (db) => {
+    adoptLegacyOffice(
+      db,
+      office,
+      users.map((u) => String(u.id)),
+      offices.filter((o) => o.id !== office.id).map((o) => o.name),
+      stableHash,
+    );
     db.offices[office.name] = mergeOfficeUsers(db.offices[office.name], users);
     db.refreshedAt[office.name] = nowIso();
     db.lastActiveOffice = office.name;
@@ -42,7 +87,9 @@ async function applyOfficeUsers(office: Office): Promise<number> {
 export async function refreshActiveOffice(): Promise<Office | undefined> {
   const office = await fetchActiveOffice();
   if (!office) return undefined;
-  await applyOfficeUsers(office);
+  syncOffices().catch((error) => console.error("Could not update offices", error));
+  await ensureDefaultOffice(office.id);
+  await applyOfficeUsers(office, getOffices());
   return office;
 }
 
@@ -54,7 +101,7 @@ export async function refreshAllOffices(onProgress?: (message: string) => void):
   total: number;
   failed: string[];
 }> {
-  const offices = getOffices();
+  const offices = await syncOffices();
   const startOffice = await fetchActiveOffice();
   const ordered = startOffice
     ? [...offices.filter((o) => o.id !== startOffice.id), startOffice] // finish where we started
@@ -66,7 +113,7 @@ export async function refreshAllOffices(onProgress?: (message: string) => void):
     onProgress?.(`${office.name} (${index + 1}/${ordered.length})`);
     try {
       await switchToOffice(office);
-      total += await applyOfficeUsers(office);
+      total += await applyOfficeUsers(office, offices);
     } catch (error) {
       console.error(`Refresh failed for ${office.name}`, error);
       failed.push(office.name);
@@ -80,16 +127,22 @@ export async function refreshAllOffices(onProgress?: (message: string) => void):
   return { total, failed };
 }
 
-/** Picks the membership in the active office if there is one, else the first. */
-export function preferredMembership(person: Person, activeOffice?: string): Membership {
-  return person.memberships.find((m) => m.office === activeOffice) ?? person.memberships[0];
+/** The membership to open: default office, then the active office, then the first. */
+export function preferredMembership(person: Person, db?: Database, activeOfficeId?: string): Membership {
+  const defaultId = db ? getDefaultOffice(db, getOffices(), activeOfficeId)?.id : undefined;
+  const candidates = person.memberships.map((membership) => ({
+    membership,
+    officeId: membership.officeId,
+    active: membership.user.lifecycle === "active",
+  }));
+  return chooseMembership(candidates, defaultId, activeOfficeId).membership;
 }
 
 /** Opens a timeline, switching Busy to the membership's office first when needed. */
 export async function openMembership(membership: Membership): Promise<void> {
   const office = officeByName(membership.office);
   if (!office) {
-    await showToast({ style: Toast.Style.Failure, title: `Office "${membership.office}" is not in preferences` });
+    await showToast({ style: Toast.Style.Failure, title: `Office "${membership.office}" was not found in Busy` });
     return;
   }
   const toast = await showToast({ style: Toast.Style.Animated, title: `Opening ${membership.name}…` });

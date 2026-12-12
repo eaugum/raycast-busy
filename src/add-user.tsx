@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Form, Toast, showToast, useNavigation } from "@raycast/api";
 import { useForm, FormValidation } from "@raycast/utils";
-import { getOffices } from "./lib/config";
+import { getOffices } from "./lib/offices";
 import { nowIso, updateDatabase } from "./lib/store";
 
 interface Values {

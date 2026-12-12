@@ -1,5 +1,6 @@
 import { Cache } from "@raycast/api";
-import { BUSY_API_URL, FIREBASE_TOKEN_URL, Office, getLogin, getOffices } from "./config";
+import { BUSY_API_URL, FIREBASE_TOKEN_URL, Office, getLogin } from "./config";
+import { getOffices, syncOffices } from "./offices";
 
 const cache = new Cache({ namespace: "busy-auth" });
 const TOKEN_KEY = "access-token";
@@ -70,15 +71,52 @@ export interface BusyApiUser {
 }
 
 interface AccountMe {
-  lastActiveUserObject?: { id: number | string; workspace?: { id: number | string; name?: string } };
+  lastActiveUserObject?: {
+    id: number | string;
+    canViewOthersTimeline?: boolean;
+    workspace?: { id: number | string; name?: string };
+  };
+}
+
+/** One row of /accounts/me/users: you as a user in one workspace. */
+interface AccountUser {
+  userId: number | string;
+  workspaceId: number | string;
+  workspaceName?: string;
+  active?: boolean;
+}
+
+/** Every workspace you are an active user in, as offices named after the workspace. */
+export async function fetchMyWorkspaces(): Promise<Office[]> {
+  const rows = await request<AccountUser[]>("/accounts/me/users");
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => row.active === true && row.workspaceName)
+    .map((row) => ({
+      name: row.workspaceName!.normalize("NFC"),
+      id: String(row.workspaceId),
+      myUserId: String(row.userId),
+    }));
+}
+
+/** Your account's active workspace and what you may see in it. */
+export async function fetchMe(): Promise<{ activeWorkspaceId?: string; canViewOthersTimeline?: boolean }> {
+  const me = await request<AccountMe>("/accounts/me?expand=lastActiveUser.workspace.partner");
+  const user = me?.lastActiveUserObject;
+  const workspaceId = user?.workspace?.id;
+  return {
+    activeWorkspaceId: workspaceId === undefined ? undefined : String(workspaceId),
+    canViewOthersTimeline: user?.canViewOthersTimeline,
+  };
 }
 
 /** The office that is active in Busy right now (shared with the browser). */
 export async function fetchActiveOffice(): Promise<Office | undefined> {
-  const me = await request<AccountMe>("/accounts/me?expand=lastActiveUser.workspace.partner");
-  const workspaceId = me?.lastActiveUserObject?.workspace?.id;
-  if (workspaceId === undefined) return undefined;
-  return getOffices().find((o) => o.id === String(workspaceId));
+  const { activeWorkspaceId } = await fetchMe();
+  if (activeWorkspaceId === undefined) return undefined;
+  const match = (offices: Office[]) => offices.find((o) => o.id === activeWorkspaceId);
+  // A cached list that does not know this workspace may be stale: look again once.
+  return match(getOffices()) ?? match(await syncOffices());
 }
 
 /** Makes `office` the active Busy workspace. Returns false when it already was. */

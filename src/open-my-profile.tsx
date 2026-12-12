@@ -1,27 +1,36 @@
 import { Toast, closeMainWindow, open, showHUD, showToast } from "@raycast/api";
-import { getActiveOffice } from "./lib/busy";
-import { officeByName, timelineUrl } from "./lib/config";
-import { loadDatabase } from "./lib/store";
+import { ensureDefaultOffice, getActiveOffice, switchOffice } from "./lib/busy";
+import { Office, timelineUrl } from "./lib/config";
 
 export default async function OpenMyProfile() {
-  let office;
+  let office: Office | undefined;
+  let activeId: string | undefined;
   try {
-    office = await getActiveOffice();
+    activeId = (await getActiveOffice())?.id;
+  } catch (error) {
+    // Offline or token problem: the default office comes from the saved list.
+    console.error(error);
+  }
+  try {
+    office = await ensureDefaultOffice(activeId);
   } catch (error) {
     console.error(error);
-    // Offline or token problem: fall back to the office we last saw.
-    const db = await loadDatabase();
-    office = db.lastActiveOffice ? officeByName(db.lastActiveOffice) : undefined;
   }
   if (!office) {
     await showToast({
       style: Toast.Style.Failure,
-      title: "Could not tell which office is active",
-      message: "Check that the active Busy workspace is listed under Offices in preferences.",
+      title: "Could not find your default office",
+      message: "Check your Busy login in the extension preferences and that you are online.",
     });
     return;
   }
   await closeMainWindow();
+  try {
+    await switchOffice(office);
+  } catch (error) {
+    // Open the profile anyway, as before.
+    console.error(error);
+  }
   await open(timelineUrl(office.id, office.myUserId));
   await showHUD(`Opened your profile in ${office.name}`);
 }
