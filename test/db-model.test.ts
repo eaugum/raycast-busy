@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildPeople, emptyDatabase, mergeOfficeUsers, migrateDatabase } from "../src/lib/db-model.ts";
+import { buildPeople, emptyDatabase, mergeOfficeUsers, migrateDatabase, tagMemberships } from "../src/lib/db-model.ts";
 
 const offices = [
   { name: "Oslo", id: "10", myUserId: "1" },
@@ -142,4 +142,23 @@ test('other people with a "z " name stay hidden', () => {
     offices: { Oslo: mergeOfficeUsers(undefined, [{ id: 4, displayName: "z Old", active: true }]) },
   };
   assert.equal(buildPeople(db, offices).length, 0);
+});
+
+test("office tags leave out an old user when the person has an active one in that office", () => {
+  const db = {
+    ...emptyDatabase(),
+    offices: {
+      Oslo: mergeOfficeUsers(undefined, [{ id: 11, displayName: "Kari", active: false }]),
+      Tre: mergeOfficeUsers(undefined, [
+        { id: 12, displayName: "Kari", active: true },
+        { id: 13, displayName: "Kari", active: false },
+      ]),
+    },
+  };
+  const [person] = buildPeople(db, offices);
+  assert.equal(person.memberships.length, 3);
+  assert.deepEqual(
+    tagMemberships(person).map((m) => m.userId),
+    ["11", "12"],
+  );
 });

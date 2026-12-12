@@ -303,6 +303,16 @@ function newPerson(byId: Map<string, Person>, id: string, name: string, duplicat
   return person;
 }
 
+/**
+ * The memberships to show as office tags: a user who is no longer active is left out when the
+ * person has an active user in the same office (a new account replaced the old one).
+ * The details panel still lists them all.
+ */
+export function tagMemberships(person: Person): Membership[] {
+  const activeIn = new Set(person.memberships.filter((m) => m.user.lifecycle === "active").map((m) => m.office));
+  return person.memberships.filter((m) => m.user.lifecycle === "active" || !activeIn.has(m.office));
+}
+
 /** Updates one row by office and user ID. Returns false when it was not found. */
 export function changeOfficeUser(
   db: Database,
