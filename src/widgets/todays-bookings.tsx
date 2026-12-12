@@ -111,7 +111,7 @@ export default function TodaysBookings() {
     >
       <Widget.Stats.Item
         id="now"
-        value={day.now ? day.now.label : "Free now"}
+        value={day.now ? day.now.label : "Nothing booked now"}
         title={day.now ? `Now · until ${day.now.until}` : "Not booked"}
         {...stale}
       />
