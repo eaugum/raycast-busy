@@ -20,14 +20,17 @@ import { BusyAuthError, authErrorMessage } from "./lib/api";
 import { localDate, readBookings } from "./lib/bookings-store";
 import { timelineUrl } from "./lib/config";
 import { LoginError } from "./lib/login";
+import { shouldStartFirstRefresh } from "./lib/schedule";
 import { getOffices, officeByName } from "./lib/offices";
 import type { PersonStatus } from "./lib/bookings-logic";
 import { PersonBookings, personBookings, statusOf } from "./lib/person-bookings";
 import {
   bookingsFile,
   hasData,
+  firstRefreshAttemptAt,
   hasEverRefreshed,
   idText,
+  markFirstRefreshAttempt,
   markUsed,
   openMembership,
   preferredMembership,
@@ -101,7 +104,8 @@ export default function SearchUsers() {
     saved.revalidate();
   }
 
-  // First run: no full refresh yet, so fetch every office once. It runs as the Refresh Busy
+  // First run: no full refresh yet, so fetch every office once (at most once an hour, so a
+  // refresh that fails completely is not repeated on every open). It runs as the Refresh Busy
   // Data command, since running that command (not code calling refreshAll) is what Raycast
   // may count as turning its background refresh on. Waits for the live refresh, which must
   // not run while the full refresh switches workspaces.
@@ -109,15 +113,17 @@ export default function SearchUsers() {
   const poll = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   useEffect(() => () => clearInterval(poll.current), []);
   useEffect(() => {
-    if (firstRun.current || live.isLoading || live.error || hasEverRefreshed()) return;
+    if (firstRun.current || live.isLoading || live.error) return;
+    if (!shouldStartFirstRefresh(hasEverRefreshed(), firstRefreshAttemptAt(), Date.now())) return;
     firstRun.current = true;
+    markFirstRefreshAttempt();
     launchCommand({ name: "refresh-busy-data", type: LaunchType.UserInitiated })
       .then(() => {
-        // The command runs on its own: pick up what it saves, office by office.
+        // The command runs on its own: pick up what it saves, office by office, until it is done.
         const startedAt = Date.now();
         poll.current = setInterval(() => {
           reload();
-          if (Date.now() - startedAt > FIRST_RUN_POLL_MS) clearInterval(poll.current);
+          if (hasEverRefreshed() || Date.now() - startedAt > FIRST_RUN_POLL_MS) clearInterval(poll.current);
         }, 5_000);
       })
       .catch((error) => {

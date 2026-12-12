@@ -184,6 +184,7 @@ const LAST_USED_KEY = "lastUsedAt";
 const USER_SWITCHED_KEY = "userSwitchedAt";
 const LOCK_KEY = "refreshLock";
 const EVER_REFRESHED_KEY = "everRefreshed";
+const FIRST_REFRESH_ATTEMPT_KEY = "firstRefreshAttemptAt";
 const LOCK_STALE_MS = 2 * 60_000;
 
 /** Where today's bookings are saved, next to busy-db.json. */
@@ -218,6 +219,15 @@ function useMarks(): UseMarks {
 /** A full refresh has finished at least once with at least one office fetched. */
 export function hasEverRefreshed(): boolean {
   return state.get(EVER_REFRESHED_KEY) === "1";
+}
+
+/** When the search last started the first full refresh, if ever. */
+export function firstRefreshAttemptAt(): number | undefined {
+  return timestamp(FIRST_REFRESH_ATTEMPT_KEY);
+}
+
+export function markFirstRefreshAttempt(): void {
+  state.set(FIRST_REFRESH_ATTEMPT_KEY, String(Date.now()));
 }
 
 /** Takes the refresh lock unless another refresh holds it. Returns the token to release it with. */
