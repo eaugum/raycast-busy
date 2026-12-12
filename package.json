@@ -13,7 +13,6 @@
     {
       "name": "search-users",
       "title": "Search Busy Users",
-      "subtitle": "Busy",
       "description": "Find a person and open their Busy timeline, switching workspace automatically.",
       "mode": "view",
       "keywords": [
@@ -25,21 +24,18 @@
     {
       "name": "open-my-profile",
       "title": "Open My Busy Profile",
-      "subtitle": "Busy",
       "description": "Open your own timeline in your default Busy office.",
       "mode": "no-view"
     },
     {
       "name": "switch-workspace",
       "title": "Switch Busy Workspace",
-      "subtitle": "Busy",
       "description": "Change the active Busy workspace (office).",
       "mode": "view"
     },
     {
       "name": "refresh-busy-data",
       "title": "Refresh Busy Data",
-      "subtitle": "Busy",
       "description": "Fetch people and today's bookings from every Busy office, then return to your default office.",
       "mode": "no-view",
       "interval": "30m"
@@ -47,7 +43,6 @@
     {
       "name": "review-users",
       "title": "Review Busy Users",
-      "subtitle": "Busy",
       "description": "Go through users per office and hide the ones you do not need.",
       "mode": "view",
       "disabledByDefault": true
@@ -55,7 +50,6 @@
     {
       "name": "add-user",
       "title": "Add Busy User",
-      "subtitle": "Busy",
       "description": "Add a user to the local list manually.",
       "mode": "view",
       "disabledByDefault": true
@@ -63,7 +57,6 @@
     {
       "name": "manage-duplicates",
       "title": "Busy Duplicates",
-      "subtitle": "Busy",
       "description": "Review people who exist in several workspaces and fix merges.",
       "mode": "view",
       "disabledByDefault": true

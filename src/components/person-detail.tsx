@@ -88,7 +88,7 @@ export function PersonDetail({
           <List.Item.Detail.Metadata.Separator />
           <List.Item.Detail.Metadata.Label
             title="Data From"
-            text={refreshed ? `${main.office}, ${new Date(refreshed).toLocaleString("nb-NO")}` : "Added by hand"}
+            text={refreshed ? `${main.office}, ${new Date(refreshed).toLocaleString()}` : "Added by hand"}
           />
         </List.Item.Detail.Metadata>
       }
@@ -169,6 +169,6 @@ function MembershipRow({ membership: m, isActive }: { membership: Membership; is
 
 function formatValue(value: string | number | boolean): string {
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleString("nb-NO");
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleString();
   return String(value);
 }

@@ -21,15 +21,21 @@ Busy has no public login for extensions, so you copy your session from the brows
 
 1. Open [app.busy.no](https://app.busy.no) in your browser and sign in as usual.
 2. Open Developer Tools (Safari: enable the Develop menu in Settings → Advanced first; Chrome: `⌥⌘J`) and go to the **Console**.
-3. Paste this line and press Enter. It copies your login to the clipboard:
+3. Paste this line and press Enter. (Chrome may ask you to type `allow pasting` first.)
 
    ```js
-   copy(JSON.stringify({ refreshToken: localStorage.refresh_token, apiKey: localStorage.firebase_api_key }))
+   (async()=>{const db=await new Promise((r,j)=>{const q=indexedDB.open("firebaseLocalStorageDb");q.onsuccess=()=>r(q.result);q.onerror=j});const all=await new Promise(r=>{const q=db.transaction("firebaseLocalStorage").objectStore("firebaseLocalStorage").getAll();q.onsuccess=()=>r(q.result)});const u=all.map(x=>x.value).find(v=>v&&v.stsTokenManager);if(!u){console.log("Not signed in to Busy in this tab");return}window.busyLogin=JSON.stringify({refreshToken:u.stsTokenManager.refreshToken,apiKey:u.apiKey});console.log("Ready. Now run the second line.")})()
+   ```
+
+   When it says "Ready", paste this second line and press Enter. It copies your login to the clipboard:
+
+   ```js
+   copy(busyLogin); delete window.busyLogin
    ```
 
 4. Open any command in this extension. Raycast asks for **Busy Login**: paste the clipboard text there.
 
-If you cannot use the console, copy the two values by hand: in Developer Tools open **Application → Local Storage → app.busy.no** (Safari: Storage → Local Storage) and read `refresh_token` and `firebase_api_key`. Then paste this JSON, filled in, into Busy Login:
+If you cannot use the console, copy the two values by hand: in Developer Tools open **Application → IndexedDB → firebaseLocalStorageDb → firebaseLocalStorage** (Safari: Storage → Indexed Databases), open the entry whose key starts with `firebase:authUser:` and read `stsTokenManager.refreshToken` and `apiKey`. Then paste this JSON, filled in, into Busy Login:
 
 ```json
 { "refreshToken": "…", "apiKey": "…" }
