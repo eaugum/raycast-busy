@@ -14,7 +14,7 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BusyAuthError } from "./lib/api";
+import { BusyAuthError, authErrorMessage } from "./lib/api";
 import { localDate, readBookings } from "./lib/bookings-store";
 import { timelineUrl } from "./lib/config";
 import { LoginError } from "./lib/login";
@@ -53,8 +53,22 @@ interface PersonInfo {
   bookings: PersonBookings;
 }
 
+function showLoginFailure(title: string, message: string) {
+  showToast({
+    style: Toast.Style.Failure,
+    title,
+    message,
+    primaryAction: { title: "Open Extension Preferences", onAction: () => openExtensionPreferences() },
+  });
+}
+
 export default function SearchUsers() {
   useEffect(markUsed, []);
+  // A background run found the login refused: say so right away, before the live refresh answers.
+  useEffect(() => {
+    const message = authErrorMessage();
+    if (message) showLoginFailure("Busy login expired", message);
+  }, []);
   const [filter, setFilter] = useState<Filter>("active");
   const [showDetail, setShowDetail] = useState(false);
   const { data: db, isLoading, revalidate, mutate } = usePromise(loadDatabase);
@@ -69,12 +83,7 @@ export default function SearchUsers() {
     onError: (error) => {
       console.error(error);
       if (error instanceof BusyAuthError || error instanceof LoginError) {
-        showToast({
-          style: Toast.Style.Failure,
-          title: error instanceof LoginError ? "Busy login is not valid" : "Busy login expired",
-          message: error.message,
-          primaryAction: { title: "Open Extension Preferences", onAction: () => openExtensionPreferences() },
-        });
+        showLoginFailure(error instanceof LoginError ? "Busy login is not valid" : "Busy login expired", error.message);
       }
     },
   });

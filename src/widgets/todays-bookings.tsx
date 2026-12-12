@@ -1,5 +1,6 @@
 import { Action, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
 import { useEffect, useState } from "react";
+import { authErrorMessage } from "../lib/api";
 import { localDate, readBookings } from "../lib/bookings-store";
 import { bookingsFile, markUsed } from "../lib/busy";
 import { getLogin, timelineUrl } from "../lib/config";
@@ -8,24 +9,33 @@ import { myDay } from "../lib/my-day";
 import { getOffices } from "../lib/offices";
 import { clockTime } from "../lib/person-bookings";
 import { getDefaultOffice, loadDatabase } from "../lib/store";
+import { widgetKind } from "../lib/widget-state";
 
 type State =
   | { kind: "loading" }
   | { kind: "login" }
+  | { kind: "loginExpired" }
   | { kind: "empty" }
   | { kind: "ready"; day: ReturnType<typeof myDay>; fetchedAt: string; timeline?: string };
 
 const hours = (h: number) => `${h.toFixed(1)} h`;
 
-async function load(): Promise<State> {
+function hasLogin(): boolean {
   try {
     getLogin();
+    return true;
   } catch (error) {
-    if (error instanceof LoginError) return { kind: "login" };
+    if (error instanceof LoginError) return false;
     throw error;
   }
+}
+
+async function load(): Promise<State> {
   const now = new Date();
   const file = readBookings(bookingsFile(), localDate(now));
+  const kind = widgetKind({ hasLogin: hasLogin(), authError: authErrorMessage(), hasBookings: file !== undefined });
+  if (kind === "login") return { kind: "login" };
+  if (kind === "loginExpired") return { kind: "loginExpired" };
   if (!file) return { kind: "empty" };
   const offices = getOffices();
   const office = getDefaultOffice(await loadDatabase(), offices);
@@ -66,6 +76,16 @@ export default function TodaysBookings() {
         actions={<Action title="Open Extension Preferences" onAction={openExtensionPreferences} />}
       >
         <Widget.EmptyState title="Add your Busy login" subtitle="Open the extension preferences" />
+      </Widget.Stats>
+    );
+  }
+  if (state.kind === "loginExpired") {
+    return (
+      <Widget.Stats
+        isLoading={false}
+        actions={<Action title="Open Extension Preferences" onAction={openExtensionPreferences} />}
+      >
+        <Widget.EmptyState title="Log in to Busy again" subtitle="Copy your login from app.busy.no again" />
       </Widget.Stats>
     );
   }

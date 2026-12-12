@@ -12,11 +12,22 @@ import { getOffices, syncOffices } from "./offices";
 
 const cache = new Cache({ namespace: "busy-auth" });
 const TOKEN_KEY = "access-token";
+/** Set when Busy refused the login, so the widget and search can say so after a background run. */
+const AUTH_ERROR_KEY = "authError";
 const TIMEOUT_MS = 20_000;
 /** Safety net against a server that keeps answering full pages. */
 const MAX_PROJECT_PAGES = 20;
 
 export class BusyAuthError extends Error {}
+
+/** The message of the last refused login, until a login works again. */
+export function authErrorMessage(): string | undefined {
+  return cache.get(AUTH_ERROR_KEY) || undefined;
+}
+
+function clearAuthError(): void {
+  if (cache.has(AUTH_ERROR_KEY)) cache.remove(AUTH_ERROR_KEY);
+}
 
 /** Busy answered 403: you may not see this, or the workspace is not the active one. */
 export class BusyNoAccessError extends Error {}
@@ -47,12 +58,15 @@ async function getAccessToken(force = false): Promise<string> {
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 400 || response.status === 401) {
-    throw new BusyAuthError("Busy login expired. Copy your login from app.busy.no again (see README).");
+    const error = new BusyAuthError("Busy login expired. Copy your login from app.busy.no again (see README).");
+    cache.set(AUTH_ERROR_KEY, error.message);
+    throw error;
   }
   if (!response.ok) throw new Error(`Could not log in to Busy (${response.status}).`);
   const json = (await response.json()) as { access_token: string; expires_in?: string };
   const expiresIn = Number(json.expires_in ?? 3600) * 1000;
   cache.set(TOKEN_KEY, JSON.stringify({ token: json.access_token, expiresAt: Date.now() + expiresIn, source }));
+  clearAuthError();
   return json.access_token;
 }
 
@@ -77,6 +91,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
   if (!response.ok) {
     throw new Error(`Busy answered ${response.status} on ${init.method ?? "GET"} ${path}`);
   }
+  clearAuthError();
   const text = await response.text();
   return (text ? JSON.parse(text) : null) as T;
 }
