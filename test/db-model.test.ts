@@ -9,14 +9,14 @@ const offices = [
 
 test("two users with the same name in one office are both kept, as one person", () => {
   const rows = mergeOfficeUsers(undefined, [
-    { id: 1, displayName: "Ola Nordmann", active: true },
-    { id: 2, displayName: "Ola Nordmann", active: true },
+    { id: 11, displayName: "Ola Nordmann", active: true },
+    { id: 12, displayName: "Ola Nordmann", active: true },
   ]);
-  assert.deepEqual(Object.keys(rows).sort(), ["1", "2"]);
+  assert.deepEqual(Object.keys(rows).sort(), ["11", "12"]);
   const db = { ...emptyDatabase(), offices: { Oslo: rows } };
   const people = buildPeople(db, offices);
   assert.equal(people.length, 1);
-  assert.deepEqual(people[0].memberships.map((m) => m.userId).sort(), ["1", "2"]);
+  assert.deepEqual(people[0].memberships.map((m) => m.userId).sort(), ["11", "12"]);
 });
 
 test("Not the Same Person splits same-name users", () => {
@@ -24,10 +24,10 @@ test("Not the Same Person splits same-name users", () => {
     ...emptyDatabase(),
     offices: {
       Oslo: mergeOfficeUsers(undefined, [
-        { id: 1, displayName: "Ola", active: true },
-        { id: 2, displayName: "Ola", active: true },
+        { id: 11, displayName: "Ola", active: true },
+        { id: 12, displayName: "Ola", active: true },
       ]),
-      Tre: mergeOfficeUsers(undefined, [{ id: 3, displayName: "Ola", active: true }]),
+      Tre: mergeOfficeUsers(undefined, [{ id: 13, displayName: "Ola", active: true }]),
     },
   };
   assert.equal(buildPeople(db, offices).length, 1);
@@ -90,4 +90,56 @@ test("migrates version 1 (keyed by name) to user IDs, with merge rules", () => {
 test("version 2 is read as is", () => {
   const db = { ...emptyDatabase(), accountId: "acc", defaultOfficeId: "10" };
   assert.deepEqual(migrateDatabase(JSON.parse(JSON.stringify(db))), db);
+});
+
+test(`your own users join as one person, also a hidden "z " one, and count as active`, () => {
+  const db = {
+    ...emptyDatabase(),
+    offices: {
+      Oslo: mergeOfficeUsers(undefined, [{ id: 1, displayName: "Eva Berg", active: true }]),
+      Tre: {
+        "9": {
+          ...mergeOfficeUsers(undefined, [{ id: 9, displayName: "z Eva Berg" }])["9"],
+          lifecycle: "left" as const,
+        },
+      },
+    },
+  };
+  const people = buildPeople(db, offices);
+  assert.equal(people.length, 1);
+  assert.equal(people[0].isMe, true);
+  assert.equal(people[0].displayName, "Eva Berg");
+  assert.deepEqual(
+    people[0].memberships.map((m) => [m.office, m.user.lifecycle]),
+    [
+      ["Oslo", "active"],
+      ["Tre", "active"],
+    ],
+  );
+});
+
+test("a merge you made on one of your users takes the others along", () => {
+  const db = {
+    ...emptyDatabase(),
+    offices: {
+      Oslo: mergeOfficeUsers(undefined, [{ id: 1, displayName: "Eva Berg", active: true }]),
+      Tre: mergeOfficeUsers(undefined, [
+        { id: 9, displayName: "z Eva Berg", active: true },
+        { id: 8, displayName: "Eva Berg (old)", active: false },
+      ]),
+    },
+  };
+  db.overrides.canonicalMappings = { "Oslo:1": "canon_x", "Tre:8": "canon_x" };
+  const people = buildPeople(db, offices);
+  assert.equal(people.length, 1);
+  assert.equal(people[0].id, "canon_x");
+  assert.equal(people[0].memberships.length, 3);
+});
+
+test('other people with a "z " name stay hidden', () => {
+  const db = {
+    ...emptyDatabase(),
+    offices: { Oslo: mergeOfficeUsers(undefined, [{ id: 4, displayName: "z Old", active: true }]) },
+  };
+  assert.equal(buildPeople(db, offices).length, 0);
 });
