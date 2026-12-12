@@ -1,0 +1,117 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "busy",
+  "title": "Busy",
+  "description": "Search people in Busy, open their timeline and switch between Busy workspaces.",
+  "icon": "icon.png",
+  "author": "eaugum",
+  "license": "MIT",
+  "categories": [
+    "Productivity"
+  ],
+  "commands": [
+    {
+      "name": "search-users",
+      "title": "Search Busy Users",
+      "subtitle": "Busy",
+      "description": "Find a person and open their Busy timeline, switching workspace automatically.",
+      "mode": "view",
+      "keywords": [
+        "busy",
+        "people",
+        "timeline"
+      ]
+    },
+    {
+      "name": "open-my-profile",
+      "title": "Open My Busy Profile",
+      "subtitle": "Busy",
+      "description": "Open your own timeline in the active Busy workspace.",
+      "mode": "no-view"
+    },
+    {
+      "name": "switch-workspace",
+      "title": "Switch Busy Workspace",
+      "subtitle": "Busy",
+      "description": "Change the active Busy workspace (office).",
+      "mode": "view"
+    },
+    {
+      "name": "refresh-users",
+      "title": "Refresh Busy Users",
+      "subtitle": "Busy",
+      "description": "Fetch users from every configured workspace and update the local list.",
+      "mode": "no-view"
+    },
+    {
+      "name": "review-users",
+      "title": "Review Busy Users",
+      "subtitle": "Busy",
+      "description": "Go through users per office and hide the ones you do not need.",
+      "mode": "view"
+    },
+    {
+      "name": "add-user",
+      "title": "Add Busy User",
+      "subtitle": "Busy",
+      "description": "Add a user to the local list manually.",
+      "mode": "view"
+    },
+    {
+      "name": "manage-duplicates",
+      "title": "Busy Duplicates",
+      "subtitle": "Busy",
+      "description": "Review people who exist in several workspaces and fix merges.",
+      "mode": "view"
+    },
+    {
+      "name": "import-alfred-data",
+      "title": "Import Alfred Busy Data",
+      "subtitle": "Busy",
+      "description": "Import the user database, hidden users and merge rules from the Alfred workflow.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "refreshToken",
+      "title": "Busy Refresh Token",
+      "description": "refresh_token from Local Storage at app.busy.no (Developer Tools → Application → Local Storage). Leave empty to use the value from the Alfred workflow.",
+      "type": "password",
+      "required": false
+    },
+    {
+      "name": "firebaseApiKey",
+      "title": "Firebase API Key",
+      "description": "firebase_api_key from Local Storage at app.busy.no. Leave empty to use the value from the Alfred workflow.",
+      "type": "password",
+      "required": false
+    },
+    {
+      "name": "offices",
+      "title": "Offices",
+      "description": "Comma-separated list of Name=WorkspaceID:YourUserID. Find both in a timeline URL: app.busy.no/timeline/<WorkspaceID>/users/<UserID>. Leave empty to use the value from the Alfred workflow.",
+      "type": "textfield",
+      "required": false,
+      "placeholder": "Oslo=2263:25602, Riga=2642:25603"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.16.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "fix-lint": "ray lint --fix"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.2.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.2",
+    "typescript": "^6.0.3"
+  }
+}

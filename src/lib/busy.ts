@@ -1,0 +1,142 @@
+import { Toast, open, showHUD, showToast } from "@raycast/api";
+import { fetchActiveOffice, fetchWorkspaceUsers, switchToOffice } from "./api";
+import { Office, getOffices, officeByName, timelineUrl } from "./config";
+import { Database, Membership, Person, mergeOfficeUsers, nowIso, recordChanges, updateDatabase } from "./store";
+
+/** Asks Busy which office is active and remembers it for offline use. */
+export async function getActiveOffice(): Promise<Office | undefined> {
+  const office = await fetchActiveOffice();
+  if (office) {
+    await updateDatabase((db) => {
+      db.lastActiveOffice = office.name;
+    });
+  }
+  return office;
+}
+
+export async function switchOffice(office: Office): Promise<boolean> {
+  const switched = await switchToOffice(office);
+  await updateDatabase((db) => {
+    db.lastActiveOffice = office.name;
+  });
+  return switched;
+}
+
+async function applyOfficeUsers(office: Office): Promise<number> {
+  const users = await fetchWorkspaceUsers(office.id);
+  let count = 0;
+  await updateDatabase(async (db) => {
+    db.offices[office.name] = mergeOfficeUsers(db.offices[office.name], users);
+    db.refreshedAt[office.name] = nowIso();
+    db.lastActiveOffice = office.name;
+    count = Object.keys(db.offices[office.name]).length;
+    await recordChanges(db);
+  });
+  return count;
+}
+
+/**
+ * Fetches users of the office that is active right now. Needs no workspace switch,
+ * so the search runs it every time it opens to keep that office live.
+ */
+export async function refreshActiveOffice(): Promise<Office | undefined> {
+  const office = await fetchActiveOffice();
+  if (!office) return undefined;
+  await applyOfficeUsers(office);
+  return office;
+}
+
+/**
+ * Fetches users from every office. Busy only lists users for the active workspace,
+ * so this switches through each office and goes back to the one you started in.
+ */
+export async function refreshAllOffices(onProgress?: (message: string) => void): Promise<{
+  total: number;
+  failed: string[];
+}> {
+  const offices = getOffices();
+  const startOffice = await fetchActiveOffice();
+  const ordered = startOffice
+    ? [...offices.filter((o) => o.id !== startOffice.id), startOffice] // finish where we started
+    : offices;
+
+  let total = 0;
+  const failed: string[] = [];
+  for (const [index, office] of ordered.entries()) {
+    onProgress?.(`${office.name} (${index + 1}/${ordered.length})`);
+    try {
+      await switchToOffice(office);
+      total += await applyOfficeUsers(office);
+    } catch (error) {
+      console.error(`Refresh failed for ${office.name}`, error);
+      failed.push(office.name);
+    }
+  }
+  if (!startOffice && ordered.length) {
+    await updateDatabase((db) => {
+      db.lastActiveOffice = ordered[ordered.length - 1].name;
+    });
+  }
+  return { total, failed };
+}
+
+/** Picks the membership in the active office if there is one, else the first. */
+export function preferredMembership(person: Person, activeOffice?: string): Membership {
+  return person.memberships.find((m) => m.office === activeOffice) ?? person.memberships[0];
+}
+
+/** Opens a timeline, switching Busy to the membership's office first when needed. */
+export async function openMembership(membership: Membership): Promise<void> {
+  const office = officeByName(membership.office);
+  if (!office) {
+    await showToast({ style: Toast.Style.Failure, title: `Office "${membership.office}" is not in preferences` });
+    return;
+  }
+  const toast = await showToast({ style: Toast.Style.Animated, title: `Opening ${membership.name}…` });
+  try {
+    const switched = await switchOffice(office);
+    await open(timelineUrl(office.id, membership.userId));
+    toast.hide();
+    await showHUD(switched ? `Switched to ${office.name} and opened ${membership.name}` : `Opened ${membership.name}`);
+  } catch (error) {
+    toast.style = Toast.Style.Failure;
+    toast.title = "Could not switch workspace";
+    toast.message = String(error instanceof Error ? error.message : error);
+    toast.primaryAction = {
+      title: "Open Without Switching",
+      onAction: () => open(timelineUrl(office.id, membership.userId)),
+    };
+  }
+}
+
+/** "ID / 25602 - Oslo / 2263", the same text the Alfred workflow copied. */
+export function idText(membership: Membership): string {
+  return `ID / ${membership.userId} - ${membership.office} / ${membership.officeId}`;
+}
+
+export function hasData(db: Database): boolean {
+  return Object.keys(db.offices).length > 0;
+}
+
+/** Refreshes every office with a progress toast. Used by the command and the search action. */
+export async function runRefreshAll(): Promise<void> {
+  const toast = await showToast({ style: Toast.Style.Animated, title: "Refreshing Busy users…" });
+  try {
+    const { total, failed } = await refreshAllOffices((message) => {
+      toast.message = message;
+    });
+    if (failed.length) {
+      toast.style = Toast.Style.Failure;
+      toast.title = `Fetched ${total} users, failed for ${failed.join(", ")}`;
+      toast.message = undefined;
+    } else {
+      toast.style = Toast.Style.Success;
+      toast.title = `Fetched ${total} users`;
+      toast.message = undefined;
+    }
+  } catch (error) {
+    toast.style = Toast.Style.Failure;
+    toast.title = "Refresh failed";
+    toast.message = error instanceof Error ? error.message : String(error);
+  }
+}
