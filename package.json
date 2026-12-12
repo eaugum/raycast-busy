@@ -66,6 +66,14 @@
       "mode": "view"
     }
   ],
+  "widgets": [
+    {
+      "name": "todays-bookings",
+      "title": "Today's Bookings",
+      "description": "Your Busy bookings for today: what you are on now, what is next and how much of the day is booked.",
+      "interval": "5m"
+    }
+  ],
   "preferences": [
     {
       "name": "busyLogin",
