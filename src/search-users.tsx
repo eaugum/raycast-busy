@@ -14,10 +14,10 @@ import {
   showToast,
   useNavigation,
 } from "@raycast/api";
-import { usePromise } from "@raycast/utils";
+import { showFailureToast, usePromise } from "@raycast/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BusyAuthError, authErrorMessage } from "./lib/api";
-import { localDate, readBookings } from "./lib/bookings-store";
+import { localDate } from "./lib/bookings-store";
 import { timelineUrl } from "./lib/config";
 import { LoginError } from "./lib/login";
 import { shouldStartFirstRefresh } from "./lib/schedule";
@@ -25,7 +25,6 @@ import { getOffices, officeByName } from "./lib/offices";
 import type { PersonStatus } from "./lib/bookings-logic";
 import { PersonBookings, personBookings, statusOf } from "./lib/person-bookings";
 import {
-  bookingsFile,
   hasData,
   firstRefreshAttemptAt,
   hasEverRefreshed,
@@ -34,6 +33,7 @@ import {
   markUsed,
   openMembership,
   preferredMembership,
+  readSavedBookings,
   refreshActiveOffice,
   refreshAll,
 } from "./lib/busy";
@@ -45,7 +45,9 @@ import {
   buildPeople,
   changeOfficeUser,
   loadDatabase,
-  normalizeName,
+  isAutoHidden,
+  matchKey,
+  tagMemberships,
   updateDatabase,
 } from "./lib/store";
 
@@ -61,8 +63,7 @@ interface PersonInfo {
 }
 
 function showLoginFailure(title: string, message: string) {
-  showToast({
-    style: Toast.Style.Failure,
+  showFailureToast(message, {
     title,
     message,
     primaryAction: { title: "Open Extension Preferences", onAction: () => openExtensionPreferences() },
@@ -78,9 +79,15 @@ export default function SearchUsers() {
   }, []);
   const [filter, setFilter] = useState<Filter>("active");
   const [showDetail, setShowDetail] = useState(false);
-  const { data: db, isLoading, revalidate, mutate } = usePromise(loadDatabase);
-  const today = localDate(new Date());
-  const saved = usePromise(async (date: string) => readBookings(bookingsFile(), date), [today]);
+  const { data: db, isLoading, error: dbError, revalidate, mutate } = usePromise(loadDatabase);
+  // Statuses depend on the clock: "Now" ends when a booking ends, and the day turns at midnight.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const today = localDate(now);
+  const saved = usePromise(readSavedBookings, [today]);
 
   // Keep the active office live: fetch its users every time the search opens.
   const live = usePromise(refreshActiveOffice, [], {
@@ -95,8 +102,10 @@ export default function SearchUsers() {
       }
     },
   });
-  const activeOffice = live.data?.name ?? db?.lastActiveOffice;
-  const activeOfficeId = live.data?.id ?? (activeOffice ? officeByName(activeOffice)?.id : undefined);
+  // The saved office, not live.data: opening a person in another office switches Busy and saves
+  // it, while Raycast keeps this list open (and live.data unchanged) when the window reopens.
+  const activeOffice = db?.lastActiveOffice ?? live.data?.name;
+  const activeOfficeId = activeOffice ? officeByName(activeOffice)?.id : undefined;
 
   function reload() {
     revalidate();
@@ -132,16 +141,15 @@ export default function SearchUsers() {
       });
   }, [live.isLoading, live.error]);
 
-  const people = useMemo(() => (db ? buildPeople(db) : []), [db]);
+  const people = useMemo(() => (db ? buildPeople(db, getOffices()) : []), [db]);
   const info = useMemo(() => {
-    const now = new Date();
     return new Map<string, PersonInfo>(
       people.map((p) => {
         const main = preferredMembership(p, db, activeOfficeId);
         return [p.id, { main, bookings: personBookings(saved.data, main, p.isMe, now) }];
       }),
     );
-  }, [people, db, activeOfficeId, saved.data]);
+  }, [people, db, activeOfficeId, saved.data, now]);
   const visible = useMemo(() => filterPeople(people, filter, info), [people, filter, info]);
   const mine = visible.filter((p) => p.isMe);
   const others = visible.filter((p) => !p.isMe);
@@ -151,6 +159,8 @@ export default function SearchUsers() {
     await showToast({ style: Toast.Style.Success, title: message });
   }
 
+  // Without any saved people, a failed fetch must not look like an empty list.
+  const loadError = dbError ?? live.error;
   const shared = { db, activeOffice, showDetail, setShowDetail, change, reload, people };
 
   return (
@@ -160,7 +170,26 @@ export default function SearchUsers() {
       searchBarPlaceholder="Search people in Busy…"
       searchBarAccessory={<FilterDropdown onChange={setFilter} />}
     >
-      {db && !hasData(db) ? (
+      {loadError && people.length === 0 ? (
+        <List.EmptyView
+          icon={{ source: Icon.Warning, tintColor: Color.Red }}
+          title="Could not load people from Busy"
+          description={loadError.message}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Try Again"
+                icon={Icon.ArrowClockwise}
+                onAction={() => {
+                  live.revalidate();
+                  reload();
+                }}
+              />
+              <Action title="Open Extension Preferences" icon={Icon.Gear} onAction={openExtensionPreferences} />
+            </ActionPanel>
+          }
+        />
+      ) : db && !hasData(db) ? (
         <List.EmptyView
           icon={Icon.TwoPeople}
           title="No users yet"
@@ -202,7 +231,7 @@ function filterPeople(people: Person[], filter: Filter, info: Map<string, Person
     case "all":
       return people;
     case "hidden":
-      return people.filter((p) => p.memberships.some((m) => m.user.hidden));
+      return people.filter((p) => p.memberships.some((m) => m.user.hidden || isAutoHidden(m.name)));
     case "gone":
       return people.filter((p) => p.memberships.every((m) => m.user.lifecycle !== "active"));
     default: {
@@ -248,8 +277,8 @@ interface ItemProps {
 function PersonItem({ person, info, db, people, activeOffice, showDetail, setShowDetail, change, reload }: ItemProps) {
   const { main, bookings } = info;
   const status = statusOf(bookings);
-  const isHidden = person.memberships.every((m) => m.user.hidden);
-  const isMerged = person.memberships.some((m) => db?.overrides.canonicalMappings[`${m.office}:${m.name}`]);
+  const isHidden = person.memberships.every((m) => m.user.hidden || isAutoHidden(m.name));
+  const isMerged = person.memberships.some((m) => db?.overrides.canonicalMappings[`${m.office}:${m.userId}`]);
 
   const accessories: List.Item.Accessory[] = showDetail
     ? [
@@ -265,7 +294,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
       ]
     : [
         ...statusAccessories(status),
-        ...person.memberships.map((m) => ({
+        ...tagMemberships(person).map((m) => ({
           tag: {
             value: m.office,
             color:
@@ -294,7 +323,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
             <Action
               title={main.office === activeOffice ? "Open in Busy" : `Switch to ${main.office} and Open`}
               icon={Icon.Calendar}
-              onAction={() => openMembership(main)}
+              onAction={() => openMembership(main).then(reload)}
             />
             {person.memberships.length > 1 && (
               <ActionPanel.Submenu
@@ -307,7 +336,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
                     key={`${m.office}:${m.userId}`}
                     title={`${m.office} (${m.userId})`}
                     icon={m.office === activeOffice ? Icon.CheckCircle : Icon.Building}
-                    onAction={() => openMembership(m)}
+                    onAction={() => openMembership(m).then(reload)}
                   />
                 ))}
               </ActionPanel.Submenu>
@@ -369,7 +398,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
                 icon={Icon.Undo}
                 onAction={() =>
                   change((d) => {
-                    for (const m of person.memberships) delete d.overrides.canonicalMappings[`${m.office}:${m.name}`];
+                    for (const m of person.memberships) delete d.overrides.canonicalMappings[`${m.office}:${m.userId}`];
                   }, "Merge undone")
                 }
               />
@@ -380,7 +409,7 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
                 icon={Icon.PersonLines}
                 onAction={() =>
                   change((d) => {
-                    const key = normalizeName(person.sourceNames[0]);
+                    const key = matchKey(person.sourceNames[0]);
                     if (!d.overrides.ignoreNormalizedNames.includes(key)) d.overrides.ignoreNormalizedNames.push(key);
                   }, "Kept as separate people")
                 }
@@ -451,7 +480,7 @@ function MergePicker({ source, people, change }: { source: Person; people: Perso
                     if (!confirmed) return;
                     await change((d) => {
                       for (const m of [...source.memberships, ...target.memberships]) {
-                        d.overrides.canonicalMappings[`${m.office}:${m.name}`] = target.id;
+                        d.overrides.canonicalMappings[`${m.office}:${m.userId}`] = target.id;
                       }
                     }, `Merged into ${target.displayName}`);
                     pop();

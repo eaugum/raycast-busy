@@ -1,8 +1,9 @@
 import { Action, ActionPanel, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
-import { useEffect, useState } from "react";
+import { usePromise } from "@raycast/utils";
+import { useEffect } from "react";
 import { authErrorMessage } from "../lib/api";
-import { localDate, readBookings } from "../lib/bookings-store";
-import { bookingsFile, markUsed } from "../lib/busy";
+import { localDate } from "../lib/bookings-store";
+import { markUsed, readSavedBookings } from "../lib/busy";
 import { getLogin, timelineUrl } from "../lib/config";
 import { LoginError } from "../lib/login";
 import { myDay } from "../lib/my-day";
@@ -16,7 +17,8 @@ type State =
   | { kind: "login" }
   | { kind: "loginExpired" }
   | { kind: "empty" }
-  | { kind: "ready"; day: ReturnType<typeof myDay>; fetchedAt: string; timeline?: string };
+  | { kind: "failed" }
+  | { kind: "ready"; day: ReturnType<typeof myDay>; timeline?: string };
 
 const hours = (h: number) => `${h.toFixed(1)} h`;
 
@@ -32,31 +34,30 @@ function hasLogin(): boolean {
 
 async function load(): Promise<State> {
   const now = new Date();
-  const file = readBookings(bookingsFile(), localDate(now));
+  const file = await readSavedBookings(localDate(now));
   const kind = widgetKind({ hasLogin: hasLogin(), authError: authErrorMessage(), hasBookings: file !== undefined });
   if (kind === "login") return { kind: "login" };
   if (kind === "loginExpired") return { kind: "loginExpired" };
   if (!file) return { kind: "empty" };
   const offices = getOffices();
+  const day = myDay(file, offices, now);
+  if (day.noData) return { kind: "failed" };
   const office = getDefaultOffice(await loadDatabase(), offices);
   return {
     kind: "ready",
-    day: myDay(file, offices, now),
-    fetchedAt: file.fetchedAt,
+    day,
     timeline: office ? timelineUrl(office.id, office.myUserId) : undefined,
   };
 }
 
 export default function TodaysBookings() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const { data, error, isLoading, revalidate } = usePromise(load, [], { onError: (e) => console.error(e) });
+  // "Now" and "Next" move with the clock, also while the card stays visible.
   useEffect(() => {
-    load()
-      .then(setState)
-      .catch((error) => {
-        console.error(error);
-        setState({ kind: "empty" });
-      });
-  }, []);
+    const timer = setInterval(revalidate, 60_000);
+    return () => clearInterval(timer);
+  }, [revalidate]);
+  const state: State = error ? { kind: "failed" } : (data ?? { kind: "loading" });
 
   const refreshAction = (
     <Action
@@ -68,11 +69,11 @@ export default function TodaysBookings() {
     />
   );
 
-  if (state.kind === "loading") return <Widget.Stats isLoading />;
+  if (state.kind === "loading") return <Widget.Stats isLoading={isLoading || !data} />;
   if (state.kind === "login") {
     return (
       <Widget.Stats
-        isLoading={false}
+        isLoading={isLoading}
         actions={
           <ActionPanel>
             <Action title="Open Extension Preferences" onAction={openExtensionPreferences} />
@@ -86,7 +87,7 @@ export default function TodaysBookings() {
   if (state.kind === "loginExpired") {
     return (
       <Widget.Stats
-        isLoading={false}
+        isLoading={isLoading}
         actions={
           <ActionPanel>
             <Action title="Open Extension Preferences" onAction={openExtensionPreferences} />
@@ -99,17 +100,27 @@ export default function TodaysBookings() {
   }
   if (state.kind === "empty") {
     return (
-      <Widget.Stats isLoading={false} actions={<ActionPanel>{refreshAction}</ActionPanel>}>
+      <Widget.Stats isLoading={isLoading} actions={<ActionPanel>{refreshAction}</ActionPanel>}>
         <Widget.EmptyState title="No bookings fetched yet" subtitle="Refresh Busy Data" />
       </Widget.Stats>
     );
   }
 
-  const { day, fetchedAt, timeline } = state;
-  const stale = day.stale ? { isStale: true, tooltip: `Updated ${clockTime(fetchedAt)}` } : {};
+  if (state.kind === "failed") {
+    return (
+      <Widget.Stats isLoading={isLoading} actions={<ActionPanel>{refreshAction}</ActionPanel>}>
+        <Widget.EmptyState title="Could not fetch your bookings" subtitle="Refresh Busy Data" />
+      </Widget.Stats>
+    );
+  }
+
+  const { day, timeline } = state;
+  const updated = day.fetchedAt ? `Updated ${clockTime(day.fetchedAt)}` : "Not updated";
+  const tooltip = day.failed.length ? `${updated}. The last fetch failed for some offices.` : updated;
+  const stale = day.stale ? { isStale: true, tooltip } : {};
   return (
     <Widget.Stats
-      isLoading={false}
+      isLoading={isLoading}
       actions={
         <ActionPanel>
           {timeline && <Action.OpenInBrowser title="Open My Timeline" url={timeline} onOpen={() => markUsed()} />}
