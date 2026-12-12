@@ -92,6 +92,22 @@ export function officeBookingsStale(
   return !Number.isFinite(at) || now - at > maxAgeMs;
 }
 
+/**
+ * True when every office in `officeIds` was fetched without error within `maxAgeMs` before
+ * `now`: a refresh that just finished. No offices at all is never fresh.
+ */
+export function allOfficesFresh(
+  file: BookingsFile | undefined,
+  officeIds: string[],
+  now: number,
+  maxAgeMs: number,
+): boolean {
+  return (
+    officeIds.length > 0 &&
+    officeIds.every((id) => !file?.offices[id]?.error && !officeBookingsStale(file, id, now, maxAgeMs))
+  );
+}
+
 let tmpCounter = 0;
 
 /** Writes the whole file at once, so a reader never sees half of it. */

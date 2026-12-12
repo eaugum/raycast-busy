@@ -73,3 +73,24 @@ export function stopDecision(atStart: UseMarks, now: UseMarks): StopDecision {
   if (now.usedAt !== atStart.usedAt) return "stopAndReturn";
   return "continue";
 }
+
+export interface PollOptions {
+  intervalMs: number;
+  timeoutMs: number;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+}
+
+/**
+ * Calls `attempt` right away and then every `intervalMs` until it answers something other
+ * than undefined, or `timeoutMs` has passed. Answers undefined on timeout.
+ */
+export async function pollUntil<T>(attempt: () => T | undefined, opts: PollOptions): Promise<T | undefined> {
+  const deadline = opts.now() + opts.timeoutMs;
+  for (;;) {
+    const value = attempt();
+    if (value !== undefined) return value;
+    if (opts.now() + opts.intervalMs > deadline) return undefined;
+    await opts.sleep(opts.intervalMs);
+  }
+}

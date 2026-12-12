@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type StopDecision, runRefreshLoop, stopDecision } from "../src/lib/refresh-loop.ts";
+import { type StopDecision, pollUntil, runRefreshLoop, stopDecision } from "../src/lib/refresh-loop.ts";
 
 const offices = [
   { name: "Oslo", id: "1", myUserId: "u1" },
@@ -124,4 +124,46 @@ test("stopDecision: mere use since the start stops and returns", () => {
 test("stopDecision: nothing changed continues", () => {
   assert.equal(stopDecision({ usedAt: 1, switchedAt: 1 }, { usedAt: 1, switchedAt: 1 }), "continue");
   assert.equal(stopDecision({}, {}), "continue");
+});
+
+function fakeClock() {
+  let t = 0;
+  const sleeps: number[] = [];
+  return {
+    sleeps,
+    opts: {
+      intervalMs: 1_000,
+      timeoutMs: 60_000,
+      now: () => t,
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+        t += ms;
+      },
+    },
+  };
+}
+
+test("pollUntil: answers at once without sleeping when the first attempt succeeds", async () => {
+  const clock = fakeClock();
+  assert.equal(await pollUntil(() => "token", clock.opts), "token");
+  assert.deepEqual(clock.sleeps, []);
+});
+
+test("pollUntil: polls every second until the lock is free", async () => {
+  const clock = fakeClock();
+  let calls = 0;
+  assert.equal(await pollUntil(() => (++calls === 4 ? "token" : undefined), clock.opts), "token");
+  assert.deepEqual(clock.sleeps, [1_000, 1_000, 1_000]);
+});
+
+test("pollUntil: gives up after the timeout", async () => {
+  const clock = fakeClock();
+  let calls = 0;
+  const result = await pollUntil(() => {
+    calls++;
+    return undefined;
+  }, clock.opts);
+  assert.equal(result, undefined);
+  assert.equal(calls, 61); // at 0 s, 1 s, … 60 s
+  assert.equal(clock.opts.now(), 60_000);
 });

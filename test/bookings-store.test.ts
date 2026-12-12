@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   type BookingsFile,
   type OfficeBookings,
+  allOfficesFresh,
   detectOthersHidden,
   localDate,
   nextDay,
@@ -219,4 +220,23 @@ test("officeBookingsStale: the office's own fetchedAt decides, 2 hours by defaul
   assert.equal(officeBookingsStale(file("2026-12-12T09:59:59Z"), "9", now), true);
   assert.equal(officeBookingsStale(file("not a date"), "9", now), true);
   assert.equal(officeBookingsStale(file("2026-12-12T11:30:00Z"), "9", now, 10 * 60_000), true);
+});
+
+test("allOfficesFresh: every office fetched without error within the last minute", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const file = (offices: Record<string, OfficeBookings>): BookingsFile => ({
+    date: "2026-12-12",
+    fetchedAt: "2026-12-12T11:59:50Z",
+    offices,
+  });
+  const fresh = office({ fetchedAt: "2026-12-12T11:59:30Z" });
+  const old = office({ fetchedAt: "2026-12-12T11:58:59Z" });
+  assert.equal(allOfficesFresh(file({ "1": fresh, "2": fresh }), ["1", "2"], now, 60_000), true);
+  // A run stopped early left one office old.
+  assert.equal(allOfficesFresh(file({ "1": fresh, "2": old }), ["1", "2"], now, 60_000), false);
+  // A missing office, a failed office, or no file at all.
+  assert.equal(allOfficesFresh(file({ "1": fresh }), ["1", "2"], now, 60_000), false);
+  assert.equal(allOfficesFresh(file({ "1": fresh, "2": { ...fresh, error: "x" } }), ["1", "2"], now, 60_000), false);
+  assert.equal(allOfficesFresh(undefined, ["1"], now, 60_000), false);
+  assert.equal(allOfficesFresh(file({ "1": fresh }), [], now, 60_000), false);
 });

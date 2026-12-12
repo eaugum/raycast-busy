@@ -15,6 +15,7 @@ import {
   type BookingEntry,
   type DayCapacity,
   type OfficeBookings,
+  allOfficesFresh,
   detectOthersHidden,
   localDate,
   officeBookingsStale,
@@ -25,7 +26,7 @@ import {
 import { Office, timelineUrl } from "./config";
 import { adoptLegacyOffice } from "./legacy-offices";
 import { chooseMembership } from "./membership";
-import { type UseMarks, runRefreshLoop, stopDecision } from "./refresh-loop";
+import { type UseMarks, pollUntil, runRefreshLoop, stopDecision } from "./refresh-loop";
 import { ensureOffices, getOffices, officeByName, syncOffices } from "./offices";
 import {
   Database,
@@ -228,6 +229,25 @@ function takeLock(): string | undefined {
   return token;
 }
 
+/** How long a refresh you started waits for one that is running, and how often it looks. */
+const LOCK_WAIT_MS = 60_000;
+const LOCK_POLL_MS = 1_000;
+/** A refresh that finished this recently is not repeated when you ask for another. */
+const JUST_REFRESHED_MS = 60_000;
+
+/**
+ * Takes the refresh lock, waiting up to a minute for a running refresh (the background
+ * one, or the short one the search does for the active office) to let go of it.
+ */
+function waitForLock(): Promise<string | undefined> {
+  return pollUntil(takeLock, {
+    intervalMs: LOCK_POLL_MS,
+    timeoutMs: LOCK_WAIT_MS,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: Date.now,
+  });
+}
+
 function releaseLock(token: string): void {
   // Only remove our own lock: a stale one may have been taken over by another refresh.
   if (state.get(LOCK_KEY) === token) state.remove(LOCK_KEY);
@@ -300,10 +320,24 @@ function saveOffice(today: string, officeId: string, update: (previous?: OfficeB
 async function refreshEverything(
   background: boolean,
   onProgress?: (message: string) => void,
-): Promise<{ total: number; failed: string[] }> {
+): Promise<{ total: number; failed: string[]; upToDate?: boolean }> {
   let lock = takeLock();
+  const waited = !lock && !background;
+  if (waited) {
+    // You asked: wait for the running refresh (stopped by your use, it goes home first).
+    onProgress?.("Waiting for the refresh that is running…");
+    lock = await waitForLock();
+  }
   if (!lock) throw new Error("Busy data is already being refreshed.");
   try {
+    if (waited) {
+      const ids = getOffices().map((o) => o.id);
+      const today = localDate(new Date());
+      // The one we waited for fetched everything just now: no need to switch through again.
+      if (allOfficesFresh(readBookings(bookingsFile(), today), ids, Date.now(), JUST_REFRESHED_MS)) {
+        return { total: 0, failed: [], upToDate: true };
+      }
+    }
     const offices = await syncOffices();
     const active = await fetchActiveOffice();
     const home = background
@@ -370,10 +404,16 @@ export async function refreshAll(opts: {
 
   const toast = await showToast({ style: Toast.Style.Animated, title: "Fetching all offices…" });
   try {
-    const { total, failed } = await refreshEverything(false, (message) => {
+    const { total, failed, upToDate } = await refreshEverything(false, (message) => {
       toast.message = message;
       opts.onProgress?.(message);
     });
+    if (upToDate) {
+      toast.style = Toast.Style.Success;
+      toast.title = "Busy data is up to date";
+      toast.message = undefined;
+      return { failed };
+    }
     toast.style = failed.length ? Toast.Style.Failure : Toast.Style.Success;
     toast.title = failed.length
       ? `Fetched ${total} users, failed for ${failed.join(", ")}`
