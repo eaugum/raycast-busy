@@ -1,11 +1,22 @@
 import { Cache } from "@raycast/api";
 import { BUSY_API_URL, FIREBASE_TOKEN_URL, Office, getLogin } from "./config";
+import {
+  type BookingEntry,
+  type DayCapacity,
+  nextDay,
+  parseEntries,
+  parsePlanner,
+  parseProjects,
+} from "./bookings-store";
 import { getOffices, syncOffices } from "./offices";
 
 const cache = new Cache({ namespace: "busy-auth" });
 const TOKEN_KEY = "access-token";
 
 export class BusyAuthError extends Error {}
+
+/** Busy answered 403: you may not see this, or the workspace is not the active one. */
+export class BusyNoAccessError extends Error {}
 
 interface CachedToken {
   token: string;
@@ -55,6 +66,9 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (response.status === 401 && !retried) return request<T>(path, init, true);
+  if (response.status === 403) {
+    throw new BusyNoAccessError(`Busy answered 403 on ${init.method ?? "GET"} ${path}`);
+  }
   if (!response.ok) {
     throw new Error(`Busy answered ${response.status} on ${init.method ?? "GET"} ${path}`);
   }
@@ -140,4 +154,42 @@ export async function fetchWorkspaceUsers(officeId: string): Promise<BusyApiUser
     }
   }
   return [];
+}
+
+/**
+ * Every hour entry (booking) in a workspace on `date`. Busy only serves the active workspace.
+ * Checked against real data on 2026-12-12: `toDate` is exclusive (`toDate=date` returns
+ * nothing, `toDate=date+1` returns exactly that day), and there is no paging. The minutes
+ * of a day's entries matched the planner's `totalHours` for every user on seven weekdays,
+ * and a three-month range returned 1152 entries in one answer. The web app does not page
+ * this endpoint either.
+ */
+export async function fetchWorkspaceEntries(workspaceId: string, date: string): Promise<BookingEntry[]> {
+  return parseEntries(await request<unknown>(`/workspaces/${workspaceId}/hourEntries?${dayQuery(date)}`));
+}
+
+/** Your own hour entries on `date`, for the user you are in the active workspace. */
+export async function fetchMyEntries(userId: string, date: string): Promise<BookingEntry[]> {
+  return parseEntries(await request<unknown>(`/users/${userId}/hourEntries?${dayQuery(date)}`));
+}
+
+/** Capacity and booked hours per user on `date`, from the planner. */
+export async function fetchPlannerDay(workspaceId: string, date: string): Promise<Record<string, DayCapacity>> {
+  const raw = await request<unknown>(`/planner/${workspaceId}?${dayQuery(date)}&dataType=hours&groupBy=users`);
+  return parsePlanner(raw, date);
+}
+
+/** Project ID → name. Busy pages this list with `limit` and `offset`. */
+export async function fetchProjects(workspaceId: string): Promise<Record<string, string>> {
+  const limit = 1000;
+  const projects: Record<string, string> = {};
+  for (let offset = 0; ; offset += limit) {
+    const page = await request<unknown>(`/workspaces/${workspaceId}/projects?limit=${limit}&offset=${offset}`);
+    Object.assign(projects, parseProjects(page));
+    if (!Array.isArray(page) || page.length < limit) return projects;
+  }
+}
+
+function dayQuery(date: string): string {
+  return `fromDate=${date}&toDate=${nextDay(date)}`;
 }

@@ -1,8 +1,30 @@
-import { Toast, open, showHUD, showToast } from "@raycast/api";
-import { fetchActiveOffice, fetchWorkspaceUsers, switchToOffice } from "./api";
+import { Cache, Toast, environment, open, showHUD, showToast } from "@raycast/api";
+import { join } from "path";
+import {
+  BusyNoAccessError,
+  fetchActiveOffice,
+  fetchMe,
+  fetchMyEntries,
+  fetchPlannerDay,
+  fetchProjects,
+  fetchWorkspaceEntries,
+  fetchWorkspaceUsers,
+  switchToOffice,
+} from "./api";
+import {
+  type BookingEntry,
+  type DayCapacity,
+  type OfficeBookings,
+  detectOthersHidden,
+  localDate,
+  putOffice,
+  readBookings,
+  writeBookings,
+} from "./bookings-store";
 import { Office, timelineUrl } from "./config";
 import { adoptLegacyOffice } from "./legacy-offices";
 import { chooseMembership } from "./membership";
+import { runRefreshLoop } from "./refresh-loop";
 import { ensureOffices, getOffices, officeByName, syncOffices } from "./offices";
 import {
   Database,
@@ -93,43 +115,6 @@ export async function refreshActiveOffice(): Promise<Office | undefined> {
   return office;
 }
 
-/**
- * Fetches users from every office. Busy only lists users for the active workspace,
- * so this switches through each office and goes back to the one you started in.
- */
-export async function refreshAllOffices(onProgress?: (message: string) => void): Promise<{
-  total: number;
-  failed: string[];
-}> {
-  const offices = await syncOffices();
-  const startOffice = await fetchActiveOffice();
-  const ordered = startOffice
-    ? [...offices.filter((o) => o.id !== startOffice.id), startOffice] // finish where we started
-    : offices;
-
-  let total = 0;
-  const failed: string[] = [];
-  for (const [index, office] of ordered.entries()) {
-    onProgress?.(`${office.name} (${index + 1}/${ordered.length})`);
-    try {
-      await switchToOffice(office);
-      total += await applyOfficeUsers(office, offices);
-    } catch (error) {
-      console.error(`Refresh failed for ${office.name}`, error);
-      failed.push(office.name);
-    }
-  }
-  const names = new Set(offices.map((o) => o.name));
-  const orphaned = Object.keys((await loadDatabase()).offices).filter((name) => !names.has(name));
-  if (orphaned.length) console.warn(`Legacy office keys match no Busy workspace: ${orphaned.join(", ")}`);
-  if (!startOffice && ordered.length) {
-    await updateDatabase((db) => {
-      db.lastActiveOffice = ordered[ordered.length - 1].name;
-    });
-  }
-  return { total, failed };
-}
-
 /** The membership to open: default office, then the active office, then the first. */
 export function preferredMembership(person: Person, db?: Database, activeOfficeId?: string): Membership {
   const defaultId = db ? getDefaultOffice(db, getOffices(), activeOfficeId)?.id : undefined;
@@ -174,25 +159,175 @@ export function hasData(db: Database): boolean {
   return Object.keys(db.offices).length > 0;
 }
 
-/** Refreshes every office with a progress toast. Used by the command and the search action. */
-export async function runRefreshAll(): Promise<void> {
-  const toast = await showToast({ style: Toast.Style.Animated, title: "Refreshing Busy users…" });
+/** Shared by all commands and the widget (no namespace), so they see the same keys. */
+const state = new Cache();
+const LAST_USED_KEY = "lastUsedAt";
+const LOCK_KEY = "refreshLock";
+const EVER_REFRESHED_KEY = "everRefreshed";
+const LOCK_STALE_MS = 2 * 60_000;
+
+/** Where today's bookings are saved, next to busy-db.json. */
+export function bookingsFile(): string {
+  return join(environment.supportPath, "busy-bookings.json");
+}
+
+/** Notes that you are using the extension, so a background refresh waits. */
+export function markUsed(): void {
+  state.set(LAST_USED_KEY, String(Date.now()));
+}
+
+export function lastUsedAt(): number | undefined {
+  const value = Number(state.get(LAST_USED_KEY));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/** A full refresh has finished at least once with at least one office fetched. */
+export function hasEverRefreshed(): boolean {
+  return state.get(EVER_REFRESHED_KEY) === "1";
+}
+
+/** Takes the refresh lock unless another refresh holds it. Returns the token to release it with. */
+function takeLock(): string | undefined {
+  const held = Number(state.get(LOCK_KEY));
+  if (Number.isFinite(held) && Date.now() - held < LOCK_STALE_MS) return undefined;
+  const token = String(Date.now());
+  state.set(LOCK_KEY, token);
+  return token;
+}
+
+function releaseLock(token: string): void {
+  // Only remove our own lock: a stale one may have been taken over by another refresh.
+  if (state.get(LOCK_KEY) === token) state.remove(LOCK_KEY);
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Runs `fetch`, but answers `fallback` when Busy says you may not see it. */
+async function unlessNoAccess<T>(fetch: Promise<T>, fallback: T): Promise<{ value: T; noAccess: boolean }> {
   try {
-    const { total, failed } = await refreshAllOffices((message) => {
-      toast.message = message;
+    return { value: await fetch, noAccess: false };
+  } catch (error) {
+    if (error instanceof BusyNoAccessError) return { value: fallback, noAccess: true };
+    throw error;
+  }
+}
+
+/** Today's bookings in `office`, which must be the active workspace. */
+async function fetchOfficeBookings(
+  office: Office,
+  today: string,
+  canViewOthers: boolean | undefined,
+): Promise<OfficeBookings> {
+  const [projects, entries, mine, planner] = await Promise.all([
+    unlessNoAccess(fetchProjects(office.id), {} as Record<string, string>),
+    unlessNoAccess(fetchWorkspaceEntries(office.id, today), [] as BookingEntry[]),
+    fetchMyEntries(office.myUserId, today),
+    unlessNoAccess(fetchPlannerDay(office.id, today), {} as Record<string, DayCapacity>),
+  ]);
+  return {
+    fetchedAt: nowIso(),
+    othersHidden:
+      entries.noAccess || planner.noAccess || detectOthersHidden(entries.value, office.myUserId, canViewOthers),
+    entries: entries.value,
+    mine,
+    capacity: planner.value,
+    projects: projects.value,
+  };
+}
+
+function saveOffice(today: string, officeId: string, update: (previous?: OfficeBookings) => OfficeBookings) {
+  const file = bookingsFile();
+  writeBookings(file, putOffice(readBookings(file, today), today, officeId, update, nowIso()));
+}
+
+/**
+ * Fetches people and today's bookings from every office. Busy only serves the active
+ * workspace, so this switches through them all and ends in your default office, also
+ * when something fails. A failing office keeps its earlier bookings, marked with the error.
+ */
+async function refreshEverything(
+  background: boolean,
+  onProgress?: (message: string) => void,
+): Promise<{ total: number; failed: string[] }> {
+  let lock = takeLock();
+  if (!lock) throw new Error("Busy data is already being refreshed.");
+  try {
+    const offices = await syncOffices();
+    const active = await fetchActiveOffice();
+    const home = background
+      ? getDefaultOffice(await loadDatabase(), offices, active?.id)
+      : await ensureDefaultOffice(active?.id);
+    const today = localDate(new Date());
+
+    let total = 0;
+    const failed = await runRefreshLoop(offices, home?.id ?? "", {
+      onStart: (office, index, count) => {
+        lock = String(Date.now()); // still alive: a long run must not look stale
+        state.set(LOCK_KEY, lock);
+        onProgress?.(`${office.name} (${index + 1}/${count})`);
+      },
+      switchTo: async (office) => {
+        await switchOffice(office);
+      },
+      fetchOffice: async (office) => {
+        const me = await fetchMe();
+        if (me.activeWorkspaceId !== office.id) throw new Error(`Busy did not switch to ${office.name}.`);
+        total += await applyOfficeUsers(office, offices);
+        const bookings = await fetchOfficeBookings(office, today, me.canViewOthersTimeline);
+        saveOffice(today, office.id, () => bookings);
+      },
+      onError: (office, error) => {
+        console.error(`Refresh failed for ${office.name}`, error);
+        saveOffice(today, office.id, (previous) => ({
+          ...(previous ?? {
+            fetchedAt: nowIso(),
+            othersHidden: false,
+            entries: [],
+            mine: [],
+            capacity: {},
+            projects: {},
+          }),
+          error: errorText(error),
+        }));
+      },
     });
-    if (failed.length) {
-      toast.style = Toast.Style.Failure;
-      toast.title = `Fetched ${total} users, failed for ${failed.join(", ")}`;
-      toast.message = undefined;
-    } else {
-      toast.style = Toast.Style.Success;
-      toast.title = `Fetched ${total} users`;
-      toast.message = undefined;
-    }
+
+    const names = new Set(offices.map((o) => o.name));
+    const orphaned = Object.keys((await loadDatabase()).offices).filter((name) => !names.has(name));
+    if (orphaned.length) console.warn(`Legacy office keys match no Busy workspace: ${orphaned.join(", ")}`);
+    if (offices.length > 0 && failed.length < offices.length) state.set(EVER_REFRESHED_KEY, "1");
+    return { total, failed };
+  } finally {
+    releaseLock(lock);
+  }
+}
+
+/**
+ * Refreshes every office. In the background it stays silent and throws on errors.
+ * Started by you, it shows a toast with progress per office and a summary, and does not throw.
+ */
+export async function refreshAll(opts: {
+  onProgress?: (message: string) => void;
+  background: boolean;
+}): Promise<{ failed: string[]; error?: string }> {
+  if (opts.background) return refreshEverything(true, opts.onProgress);
+
+  const toast = await showToast({ style: Toast.Style.Animated, title: "Fetching all offices…" });
+  try {
+    const { total, failed } = await refreshEverything(false, (message) => {
+      toast.message = message;
+      opts.onProgress?.(message);
+    });
+    toast.style = failed.length ? Toast.Style.Failure : Toast.Style.Success;
+    toast.title = failed.length
+      ? `Fetched ${total} users, failed for ${failed.join(", ")}`
+      : `Fetched ${total} users and today's bookings`;
+    toast.message = undefined;
+    return { failed };
   } catch (error) {
     toast.style = Toast.Style.Failure;
     toast.title = "Refresh failed";
-    toast.message = error instanceof Error ? error.message : String(error);
+    toast.message = errorText(error);
+    return { failed: [], error: errorText(error) };
   }
 }

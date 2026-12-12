@@ -37,11 +37,12 @@
       "mode": "view"
     },
     {
-      "name": "refresh-users",
-      "title": "Refresh Busy Users",
+      "name": "refresh-busy-data",
+      "title": "Refresh Busy Data",
       "subtitle": "Busy",
-      "description": "Fetch users from every configured workspace and update the local list.",
-      "mode": "no-view"
+      "description": "Fetch people and today's bookings from every Busy office, then return to your default office.",
+      "mode": "no-view",
+      "interval": "30m"
     },
     {
       "name": "review-users",

@@ -12,10 +12,18 @@ import {
   useNavigation,
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { timelineUrl } from "./lib/config";
 import { getOffices, officeByName } from "./lib/offices";
-import { hasData, idText, openMembership, preferredMembership, refreshActiveOffice, runRefreshAll } from "./lib/busy";
+import {
+  hasData,
+  idText,
+  markUsed,
+  openMembership,
+  preferredMembership,
+  refreshActiveOffice,
+  refreshAll,
+} from "./lib/busy";
 import {
   Database,
   Membership,
@@ -38,6 +46,7 @@ const LIFECYCLE_COLOR: Record<string, Color> = {
 };
 
 export default function SearchUsers() {
+  useEffect(markUsed, []);
   const [filter, setFilter] = useState<Filter>("active");
   const [showDetail, setShowDetail] = useState(false);
   const { data: db, isLoading, revalidate, mutate } = usePromise(loadDatabase);
@@ -363,7 +372,7 @@ function RefreshAllAction({ onDone }: { onDone: () => void }) {
       icon={Icon.ArrowClockwise}
       shortcut={Keyboard.Shortcut.Common.Refresh}
       onAction={async () => {
-        await runRefreshAll();
+        await refreshAll({ background: false });
         onDone();
       }}
     />

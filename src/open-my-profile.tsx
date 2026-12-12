@@ -1,8 +1,9 @@
 import { Toast, closeMainWindow, open, showHUD, showToast } from "@raycast/api";
-import { ensureDefaultOffice, getActiveOffice, switchOffice } from "./lib/busy";
+import { ensureDefaultOffice, getActiveOffice, markUsed, switchOffice } from "./lib/busy";
 import { Office, timelineUrl } from "./lib/config";
 
 export default async function OpenMyProfile() {
+  markUsed();
   let office: Office | undefined;
   let activeId: string | undefined;
   try {

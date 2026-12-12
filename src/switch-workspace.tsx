@@ -12,7 +12,8 @@ import {
   showToast,
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { ensureDefaultOffice, getActiveOffice, switchOffice } from "./lib/busy";
+import { useEffect } from "react";
+import { ensureDefaultOffice, getActiveOffice, markUsed, switchOffice } from "./lib/busy";
 import { BUSY_APP_URL, Office, timelineUrl } from "./lib/config";
 import { ensureOffices } from "./lib/offices";
 import { loadDatabase, setDefaultOffice, updateDatabase } from "./lib/store";
@@ -24,6 +25,7 @@ async function loadState() {
 }
 
 export default function SwitchWorkspace() {
+  useEffect(markUsed, []);
   const { data, isLoading, error, revalidate } = usePromise(loadState);
   const active = data?.active;
   const offices = [...(data?.offices ?? [])].sort(

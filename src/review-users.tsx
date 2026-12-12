@@ -1,6 +1,7 @@
 import { Action, ActionPanel, Color, Icon, List, Toast, confirmAlert, showToast, Keyboard } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { openMembership } from "./lib/busy";
+import { useEffect } from "react";
+import { markUsed, openMembership } from "./lib/busy";
 import { timelineUrl } from "./lib/config";
 import { getOffices } from "./lib/offices";
 import { Membership, OfficeUser, loadDatabase, updateDatabase } from "./lib/store";
@@ -9,6 +10,7 @@ import { Membership, OfficeUser, loadDatabase, updateDatabase } from "./lib/stor
 const inQueue = (u: OfficeUser) => u.lifecycle === "active" && !u.hidden && !u.reviewed;
 
 export default function ReviewUsers() {
+  useEffect(markUsed, []);
   const { data: db, isLoading, revalidate } = usePromise(loadDatabase);
   const offices = getOffices().filter((o) => db?.offices[o.name]);
 

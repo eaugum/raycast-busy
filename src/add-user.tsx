@@ -1,5 +1,7 @@
 import { Action, ActionPanel, Form, Toast, showToast, useNavigation } from "@raycast/api";
 import { useForm, FormValidation } from "@raycast/utils";
+import { useEffect } from "react";
+import { markUsed } from "./lib/busy";
 import { getOffices } from "./lib/offices";
 import { nowIso, updateDatabase } from "./lib/store";
 
@@ -10,6 +12,7 @@ interface Values {
 }
 
 export default function AddUser({ onAdded }: { onAdded?: () => void }) {
+  useEffect(markUsed, []);
   const { pop } = useNavigation();
   const offices = getOffices();
   const { handleSubmit, itemProps, reset } = useForm<Values>({

@@ -1,9 +1,11 @@
 import { Action, ActionPanel, Color, Icon, List, Toast, showToast } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { markUsed } from "./lib/busy";
 import { Database, Person, buildPeople, loadDatabase, normalizeName, updateDatabase } from "./lib/store";
 
 export default function ManageDuplicates() {
+  useEffect(markUsed, []);
   const { data: db, isLoading, mutate } = usePromise(loadDatabase);
   const people = useMemo(() => (db ? buildPeople(db) : []), [db]);
 
