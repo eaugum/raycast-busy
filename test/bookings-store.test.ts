@@ -88,6 +88,10 @@ test("detectOthersHidden: mixed entries mean others are visible", () => {
   assert.equal(detectOthersHidden([{ userId: "1" }, { userId: "2" }], "1", true), false);
 });
 
+test("detectOthersHidden: canViewOthers true is never hidden, even with only my entries", () => {
+  assert.equal(detectOthersHidden([{ userId: "1" }, { userId: "1" }], "1", true), false);
+});
+
 test("detectOthersHidden: no entries and unknown access is not hidden", () => {
   assert.equal(detectOthersHidden([], "1", undefined), false);
 });

@@ -97,11 +97,14 @@ export function putOffice(
 }
 
 /**
- * True when Busy only shows you your own bookings in an office: it says so, or every entry
- * it returned is yours. No entries at all proves nothing, so that is not hidden.
+ * True when Busy only shows you your own bookings in an office: it says so, or (when it
+ * does not say) every entry it returned is yours. No entries at all proves nothing, so
+ * that is not hidden. When Busy says you may see others, a quiet day of only your own
+ * bookings is not hidden either.
  */
 export function detectOthersHidden(entries: { userId: string }[], myUserId: string, canViewOthers?: boolean): boolean {
   if (canViewOthers === false) return true;
+  if (canViewOthers === true) return false;
   return entries.length > 0 && entries.every((e) => e.userId === myUserId);
 }
 
