@@ -84,7 +84,10 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (response.status === 401 && !retried) return request<T>(path, init, true);
+  // The ID token carries the active workspace (claim `workspaceId`). After a switch made
+  // elsewhere (browser, another command) a cached token still names the old one and Busy
+  // answers 403, so retry once with a fresh token before treating it as no access.
+  if ((response.status === 401 || response.status === 403) && !retried) return request<T>(path, init, true);
   if (response.status === 403) {
     throw new BusyNoAccessError(`Busy answered 403 on ${init.method ?? "GET"} ${path}`);
   }
@@ -160,6 +163,8 @@ export async function switchToOffice(office: Office): Promise<boolean> {
   await request("/accounts/me", { method: "PATCH", body: { lastActiveUserId: office.myUserId } });
   // Busy needs a moment before the new workspace is served.
   await new Promise((resolve) => setTimeout(resolve, 500));
+  // The token names the workspace it was issued for: get one for the new workspace.
+  await getAccessToken(true);
   return true;
 }
 
