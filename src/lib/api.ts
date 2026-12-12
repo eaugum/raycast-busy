@@ -1,5 +1,5 @@
 import { Cache } from "@raycast/api";
-import { BUSY_API_URL, FIREBASE_TOKEN_URL, Office, getOffices, preferences } from "./config";
+import { BUSY_API_URL, FIREBASE_TOKEN_URL, Office, getLogin, getOffices } from "./config";
 
 const cache = new Cache({ namespace: "busy-auth" });
 const TOKEN_KEY = "access-token";
@@ -14,7 +14,7 @@ interface CachedToken {
 }
 
 async function getAccessToken(force = false): Promise<string> {
-  const { refreshToken, firebaseApiKey } = preferences();
+  const { refreshToken, apiKey } = getLogin();
   const source = refreshToken.slice(-12);
 
   if (!force) {
@@ -25,16 +25,15 @@ async function getAccessToken(force = false): Promise<string> {
     }
   }
 
-  const response = await fetch(`${FIREBASE_TOKEN_URL}?key=${encodeURIComponent(firebaseApiKey)}`, {
+  const response = await fetch(`${FIREBASE_TOKEN_URL}?key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "*/*" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
   });
-  if (!response.ok) {
-    throw new BusyAuthError(
-      `Could not log in to Busy (${response.status}). Check the refresh token and Firebase API key in preferences.`,
-    );
+  if (response.status === 400 || response.status === 401) {
+    throw new BusyAuthError("Busy login expired. Copy your login from app.busy.no again (see README).");
   }
+  if (!response.ok) throw new Error(`Could not log in to Busy (${response.status}).`);
   const json = (await response.json()) as { access_token: string; expires_in?: string };
   const expiresIn = Number(json.expires_in ?? 3600) * 1000;
   cache.set(TOKEN_KEY, JSON.stringify({ token: json.access_token, expiresAt: Date.now() + expiresIn, source }));

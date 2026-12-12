@@ -63,37 +63,15 @@
       "subtitle": "Busy",
       "description": "Review people who exist in several workspaces and fix merges.",
       "mode": "view"
-    },
-    {
-      "name": "import-alfred-data",
-      "title": "Import Alfred Busy Data",
-      "subtitle": "Busy",
-      "description": "Import the user database, hidden users and merge rules from the Alfred workflow.",
-      "mode": "view"
     }
   ],
   "preferences": [
     {
-      "name": "refreshToken",
-      "title": "Busy Refresh Token",
-      "description": "refresh_token from Local Storage at app.busy.no (Developer Tools → Application → Local Storage). Leave empty to use the value from the Alfred workflow.",
+      "name": "busyLogin",
+      "title": "Busy Login",
+      "description": "Paste the text copied from the browser console at app.busy.no. See the extension README for the one-line snippet.",
       "type": "password",
-      "required": false
-    },
-    {
-      "name": "firebaseApiKey",
-      "title": "Firebase API Key",
-      "description": "firebase_api_key from Local Storage at app.busy.no. Leave empty to use the value from the Alfred workflow.",
-      "type": "password",
-      "required": false
-    },
-    {
-      "name": "offices",
-      "title": "Offices",
-      "description": "Comma-separated list of Name=WorkspaceID:YourUserID. Find both in a timeline URL: app.busy.no/timeline/<WorkspaceID>/users/<UserID>. Leave empty to use the value from the Alfred workflow.",
-      "type": "textfield",
-      "required": false,
-      "placeholder": "Oslo=2263:25602, Riga=2642:25603"
+      "required": true
     }
   ],
   "dependencies": {

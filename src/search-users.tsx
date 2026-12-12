@@ -26,7 +26,6 @@ import {
   updateDatabase,
 } from "./lib/store";
 import AddUser from "./add-user";
-import ImportAlfredData from "./import-alfred-data";
 
 type Filter = "active" | "all" | "hidden" | "gone" | `office:${string}`;
 
@@ -74,11 +73,10 @@ export default function SearchUsers() {
         <List.EmptyView
           icon={Icon.TwoPeople}
           title="No users yet"
-          description="Refresh to fetch users from every office, or import your Alfred data."
+          description="Refresh to fetch users from every office."
           actions={
             <ActionPanel>
               <RefreshAllAction onDone={revalidate} />
-              <Action.Push title="Import Alfred Data" icon={Icon.Download} target={<ImportAlfredData />} />
             </ActionPanel>
           }
         />
