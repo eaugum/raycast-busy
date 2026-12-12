@@ -306,6 +306,7 @@ function newPerson(byId: Map<string, Person>, id: string, name: string, duplicat
 /**
  * One office tag per office. With several users in an office (an old account, a duplicate you
  * hid) the tag stands for the best one: active and not hidden by you, then active, then any.
+ * Offices the person is no longer active in are left out when they are active elsewhere.
  * The details panel still lists them all.
  */
 export function tagMemberships(person: Person): Membership[] {
@@ -315,7 +316,10 @@ export function tagMemberships(person: Person): Membership[] {
     const current = best.get(m.office);
     if (!current || rank(m) > rank(current)) best.set(m.office, m);
   }
-  return person.memberships.filter((m) => best.get(m.office) === m);
+  const tags = person.memberships.filter((m) => best.get(m.office) === m);
+  // An office the person has left says nothing while they are active somewhere else.
+  const active = tags.filter((m) => m.user.lifecycle === "active");
+  return active.length ? active : tags;
 }
 
 /** Updates one row by office and user ID. Returns false when it was not found. */

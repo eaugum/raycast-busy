@@ -159,7 +159,7 @@ test("office tags leave out an old user when the person has an active one in tha
   assert.equal(person.memberships.length, 3);
   assert.deepEqual(
     tagMemberships(person).map((m) => m.userId),
-    ["11", "12"],
+    ["12"],
   );
 });
 
@@ -173,5 +173,25 @@ test("one office tag per office, preferring the user you have not hidden", () =>
   assert.deepEqual(
     tagMemberships(person).map((m) => m.userId),
     ["13"],
+  );
+});
+
+test("offices the person left get no tag while they are active elsewhere", () => {
+  const db = {
+    ...emptyDatabase(),
+    offices: {
+      Oslo: mergeOfficeUsers(undefined, [{ id: 11, displayName: "Kari", active: true }]),
+      Tre: mergeOfficeUsers(undefined, [{ id: 12, displayName: "Kari", active: false }]),
+    },
+  };
+  const [person] = buildPeople(db, offices);
+  assert.deepEqual(
+    tagMemberships(person).map((m) => m.office),
+    ["Oslo"],
+  );
+  db.offices.Oslo["11"].lifecycle = "left";
+  assert.deepEqual(
+    tagMemberships(buildPeople(db, offices)[0]).map((m) => m.office),
+    ["Oslo", "Tre"],
   );
 });
