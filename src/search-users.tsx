@@ -14,7 +14,7 @@ import {
   showToast,
   useNavigation,
 } from "@raycast/api";
-import { usePromise } from "@raycast/utils";
+import { showFailureToast, usePromise } from "@raycast/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BusyAuthError, authErrorMessage } from "./lib/api";
 import { localDate, readBookings } from "./lib/bookings-store";
@@ -61,8 +61,7 @@ interface PersonInfo {
 }
 
 function showLoginFailure(title: string, message: string) {
-  showToast({
-    style: Toast.Style.Failure,
+  showFailureToast(message, {
     title,
     message,
     primaryAction: { title: "Open Extension Preferences", onAction: () => openExtensionPreferences() },
