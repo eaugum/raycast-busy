@@ -104,7 +104,8 @@
     "build": "ray build",
     "dev": "ray develop",
     "lint": "ray lint",
-    "fix-lint": "ray lint --fix"
+    "fix-lint": "ray lint --fix",
+    "test": "node --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
     "@raycast/eslint-config": "^2.2.0",
