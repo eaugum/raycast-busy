@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "busy",
   "title": "Busy",
-  "description": "Search people in Busy, open their timeline and switch between Busy workspaces.",
+  "description": "Find colleagues in Busy, see what they are booked on today and open their timeline in the right workspace.",
   "icon": "icon.png",
   "author": "eaugum",
   "license": "MIT",
@@ -49,21 +49,24 @@
       "title": "Review Busy Users",
       "subtitle": "Busy",
       "description": "Go through users per office and hide the ones you do not need.",
-      "mode": "view"
+      "mode": "view",
+      "disabledByDefault": true
     },
     {
       "name": "add-user",
       "title": "Add Busy User",
       "subtitle": "Busy",
       "description": "Add a user to the local list manually.",
-      "mode": "view"
+      "mode": "view",
+      "disabledByDefault": true
     },
     {
       "name": "manage-duplicates",
       "title": "Busy Duplicates",
       "subtitle": "Busy",
       "description": "Review people who exist in several workspaces and fix merges.",
-      "mode": "view"
+      "mode": "view",
+      "disabledByDefault": true
     }
   ],
   "widgets": [
@@ -101,5 +104,8 @@
     "eslint": "^10.16.0",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3"
-  }
+  },
+  "platforms": [
+    "macOS"
+  ]
 }
