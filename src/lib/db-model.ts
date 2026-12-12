@@ -304,13 +304,18 @@ function newPerson(byId: Map<string, Person>, id: string, name: string, duplicat
 }
 
 /**
- * The memberships to show as office tags: a user who is no longer active is left out when the
- * person has an active user in the same office (a new account replaced the old one).
+ * One office tag per office. With several users in an office (an old account, a duplicate you
+ * hid) the tag stands for the best one: active and not hidden by you, then active, then any.
  * The details panel still lists them all.
  */
 export function tagMemberships(person: Person): Membership[] {
-  const activeIn = new Set(person.memberships.filter((m) => m.user.lifecycle === "active").map((m) => m.office));
-  return person.memberships.filter((m) => m.user.lifecycle === "active" || !activeIn.has(m.office));
+  const rank = (m: Membership) => (m.user.lifecycle === "active" ? (m.user.hidden ? 1 : 2) : 0);
+  const best = new Map<string, Membership>();
+  for (const m of person.memberships) {
+    const current = best.get(m.office);
+    if (!current || rank(m) > rank(current)) best.set(m.office, m);
+  }
+  return person.memberships.filter((m) => best.get(m.office) === m);
 }
 
 /** Updates one row by office and user ID. Returns false when it was not found. */
