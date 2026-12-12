@@ -162,3 +162,16 @@ test("office tags leave out an old user when the person has an active one in tha
     ["11", "12"],
   );
 });
+
+test("one office tag per office, preferring the user you have not hidden", () => {
+  const rows = mergeOfficeUsers(undefined, [
+    { id: 12, displayName: "Kari", active: true },
+    { id: 13, displayName: "Kari", active: true },
+  ]);
+  rows["12"].hidden = true;
+  const [person] = buildPeople({ ...emptyDatabase(), offices: { Tre: rows } }, offices);
+  assert.deepEqual(
+    tagMemberships(person).map((m) => m.userId),
+    ["13"],
+  );
+});
