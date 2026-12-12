@@ -12,6 +12,9 @@ import { getOffices, syncOffices } from "./offices";
 
 const cache = new Cache({ namespace: "busy-auth" });
 const TOKEN_KEY = "access-token";
+const TIMEOUT_MS = 20_000;
+/** Safety net against a server that keeps answering full pages. */
+const MAX_PROJECT_PAGES = 20;
 
 export class BusyAuthError extends Error {}
 
@@ -41,6 +44,7 @@ async function getAccessToken(force = false): Promise<string> {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "*/*" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 400 || response.status === 401) {
     throw new BusyAuthError("Busy login expired. Copy your login from app.busy.no again (see README).");
@@ -64,6 +68,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
       "cache-control": "no-cache",
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 401 && !retried) return request<T>(path, init, true);
   if (response.status === 403) {
@@ -179,15 +184,22 @@ export async function fetchPlannerDay(workspaceId: string, date: string): Promis
   return parsePlanner(raw, date);
 }
 
-/** Project ID → name. Busy pages this list with `limit` and `offset`. */
+/**
+ * Project ID → name. Busy pages this list with `limit` and `offset`. Stops after
+ * MAX_PROJECT_PAGES pages, or when a page adds no new projects (offset ignored).
+ */
 export async function fetchProjects(workspaceId: string): Promise<Record<string, string>> {
   const limit = 1000;
   const projects: Record<string, string> = {};
-  for (let offset = 0; ; offset += limit) {
-    const page = await request<unknown>(`/workspaces/${workspaceId}/projects?limit=${limit}&offset=${offset}`);
+  for (let pageIndex = 0; pageIndex < MAX_PROJECT_PAGES; pageIndex++) {
+    const page = await request<unknown>(
+      `/workspaces/${workspaceId}/projects?limit=${limit}&offset=${pageIndex * limit}`,
+    );
+    const before = Object.keys(projects).length;
     Object.assign(projects, parseProjects(page));
-    if (!Array.isArray(page) || page.length < limit) return projects;
+    if (!Array.isArray(page) || page.length < limit || Object.keys(projects).length === before) break;
   }
+  return projects;
 }
 
 function dayQuery(date: string): string {
