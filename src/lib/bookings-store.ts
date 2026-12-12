@@ -73,10 +73,12 @@ export function readBookings(file: string, today: string): BookingsFile | undefi
   }
 }
 
+let tmpCounter = 0;
+
 /** Writes the whole file at once, so a reader never sees half of it. */
 export function writeBookings(file: string, data: BookingsFile): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
   writeFileSync(tmp, JSON.stringify(data), "utf-8");
   renameSync(tmp, file);
 }

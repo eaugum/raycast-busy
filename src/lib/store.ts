@@ -99,10 +99,13 @@ export async function loadDatabase(): Promise<Database> {
   return { ...empty, ...parsed, overrides: { ...empty.overrides, ...parsed.overrides } };
 }
 
+let tmpCounter = 0;
+
 export async function saveDatabase(db: Database): Promise<void> {
   await mkdir(environment.supportPath, { recursive: true });
   const file = DB_FILE();
-  const tmp = `${file}.tmp`;
+  // Unique per process and call: a command and a background run may save at the same time.
+  const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
   await writeFile(tmp, JSON.stringify(db, null, 2), "utf-8");
   await rename(tmp, file);
 }
