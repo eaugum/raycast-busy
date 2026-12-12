@@ -46,16 +46,50 @@ const offices = [
   { id: "gone", myUserId: "x" },
 ];
 
+const fetchedOffices = offices.slice(0, 2);
+
 test("merges mine, capacity and projects across offices", () => {
-  const d = myDay(file("2026-12-12T08:50:00Z"), offices, now);
+  const d = myDay(file("2026-12-12T08:50:00Z"), fetchedOffices, now);
   assert.deepEqual(d.now, { label: "Alpha", until: "11:00" });
   assert.deepEqual(d.next, { label: "Beta", at: "12:00" });
   assert.equal(d.bookedHours, 3.5);
   assert.equal(d.capacityHours, 7.5);
   assert.equal(d.stale, false);
+  assert.equal(d.noData, false);
 });
 
 test("stale after 60 minutes", () => {
-  assert.equal(myDay(file("2026-12-12T07:59:00Z"), offices, now).stale, true);
-  assert.equal(myDay(file("garbage"), offices, now).stale, true);
+  assert.equal(myDay(file("2026-12-12T07:59:00Z"), fetchedOffices, now).stale, true);
+});
+
+test("an office that was never fetched makes the day stale but adds nothing", () => {
+  const d = myDay(file("2026-12-12T08:50:00Z"), offices, now);
+  assert.equal(d.stale, true);
+  assert.equal(d.bookedHours, 3.5);
+});
+
+test("judges each office by its own fetch time, not the file's", () => {
+  const f = file("2026-12-12T08:50:00Z");
+  f.offices.b.fetchedAt = "2026-12-12T06:00:00Z";
+  const d = myDay(f, fetchedOffices, now);
+  assert.equal(d.stale, true);
+  assert.equal(d.fetchedAt, "2026-12-12T06:00:00.000Z");
+});
+
+test("a failed fetch keeps the old bookings but marks them stale", () => {
+  const f = file("2026-12-12T08:50:00Z");
+  f.offices.b.error = "Busy answered 500";
+  const d = myDay(f, fetchedOffices, now);
+  assert.equal(d.stale, true);
+  assert.deepEqual(d.failed, ["b"]);
+  assert.equal(d.bookedHours, 3.5);
+});
+
+test("offices that failed before any fetch give no data instead of an empty day", () => {
+  const f = file("garbage");
+  f.offices.a.error = "Busy answered 500";
+  f.offices.b.error = "Busy answered 500";
+  const d = myDay(f, fetchedOffices, now);
+  assert.equal(d.noData, true);
+  assert.equal(d.stale, true);
 });

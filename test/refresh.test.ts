@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type StopDecision, pollUntil, runRefreshLoop, stopDecision } from "../src/lib/refresh-loop.ts";
+import { type StopDecision, pollUntil, runDecision, runRefreshLoop, stopDecision } from "../src/lib/refresh-loop.ts";
 
 const offices = [
   { name: "Oslo", id: "1", myUserId: "u1" },
@@ -166,4 +166,12 @@ test("pollUntil: gives up after the timeout", async () => {
   assert.equal(result, undefined);
   assert.equal(calls, 61); // at 0 s, 1 s, … 60 s
   assert.equal(clock.opts.now(), 60_000);
+});
+
+test("a run you started ignores use but stops on your own workspace switch", () => {
+  const start = { usedAt: 1, switchedAt: 1 };
+  assert.equal(runDecision(false, start, { usedAt: 2, switchedAt: 1 }), "continue");
+  assert.equal(runDecision(false, start, { usedAt: 2, switchedAt: 2 }), "stopHere");
+  assert.equal(runDecision(true, start, { usedAt: 2, switchedAt: 1 }), "stopAndReturn");
+  assert.equal(runDecision(true, start, { usedAt: 1, switchedAt: 2 }), "stopHere");
 });

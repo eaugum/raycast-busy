@@ -4,20 +4,23 @@ import { adoptLegacyOffice } from "../src/lib/legacy-offices.ts";
 
 const hash = (value: string, prefix: string) => `${prefix}${value}`;
 
-function row(id: string, extra: Record<string, string> = {}) {
-  return { id, lifecycle: "active" as const, lifecycleUpdatedAt: "t", hidden: false, raw: extra };
+function row(id: string, name: string, extra: Record<string, string> = {}) {
+  return { id, name, lifecycle: "active" as const, lifecycleUpdatedAt: "t", hidden: false, raw: extra };
 }
 
 function makeDb() {
   return {
-    version: 1 as const,
+    version: 2 as const,
     offices: {
-      Oslo: { Ada: { ...row("1", { workspaceId: "2263" }), hidden: true }, Bo: row("2", { workspaceId: "2263" }) },
-      TRE: { Cy: row("3"), Di: row("4") },
+      Oslo: {
+        "1": { ...row("1", "Ada", { workspaceId: "2263" }), hidden: true },
+        "2": row("2", "Bo", { workspaceId: "2263" }),
+      },
+      TRE: { "3": row("3", "Cy"), "4": row("4", "Di") },
     },
     overrides: {
       ignoreNormalizedNames: [],
-      canonicalMappings: { "Oslo:Ada": "canon_Oslo:1" },
+      canonicalMappings: { "Oslo:1": "canon_Oslo:1" },
       displayNames: { "canon_Oslo:2": "Bob" },
     },
     previousNames: { "canon_Oslo:1": ["Adda"] },
@@ -32,10 +35,10 @@ test("renames by workspace id and moves everything keyed on the old name", () =>
   const old = adoptLegacyOffice(db, { name: "TRY Dig", id: "2263" }, ["1", "2"], ["Tre"], hash);
   assert.equal(old, "Oslo");
   assert.deepEqual(Object.keys(db.offices).sort(), ["TRE", "TRY Dig"]);
-  assert.equal(db.offices["TRY Dig"].Ada.hidden, true);
+  assert.equal(db.offices["TRY Dig"]["1"].hidden, true);
   assert.equal(db.lastActiveOffice, "TRY Dig");
   assert.deepEqual(Object.keys(db.refreshedAt), ["TRY Dig"]);
-  assert.deepEqual(db.overrides.canonicalMappings, { "TRY Dig:Ada": "canon_TRY Dig:1" });
+  assert.deepEqual(db.overrides.canonicalMappings, { "TRY Dig:1": "canon_TRY Dig:1" });
   assert.deepEqual(db.overrides.displayNames, { "canon_TRY Dig:2": "Bob" });
   assert.deepEqual(db.previousNames, { "canon_TRY Dig:1": ["Adda"] });
   assert.deepEqual(db.snapshot, { "canon_TRY Dig:1": { displayName: "Ada", memberships: ["TRY Dig:1"] } });
@@ -63,33 +66,34 @@ test("does not take a key that is another current office", () => {
 test("still adopts when many legacy rows are people who left", () => {
   const db = makeDb();
   const rows: Record<string, ReturnType<typeof row>> = {};
-  for (let i = 0; i < 8; i++) rows[`Active ${i}`] = row(String(100 + i));
-  for (let i = 0; i < 12; i++) rows[`Gone ${i}`] = { ...row(String(200 + i)), lifecycle: "left" as never };
-  rows["Active 0"].hidden = true;
+  for (let i = 0; i < 8; i++) rows[String(100 + i)] = row(String(100 + i), `Active ${i}`);
+  for (let i = 0; i < 12; i++)
+    rows[String(200 + i)] = { ...row(String(200 + i), `Gone ${i}`), lifecycle: "left" as never };
+  rows["100"].hidden = true;
   (db.offices as Record<string, unknown>).Legacy = rows;
   const fetched = Array.from({ length: 8 }, (_, i) => String(100 + i));
   assert.equal(adoptLegacyOffice(db, { name: "Tre", id: "10480" }, fetched, ["TRY Dig"], hash), "Legacy");
-  assert.equal((db.offices as never as Record<string, typeof rows>).Tre["Active 0"].hidden, true);
+  assert.equal((db.offices as never as Record<string, typeof rows>).Tre["100"].hidden, true);
 });
 
 test("adopts into an office that already has rows, keeping hidden flags and merges", () => {
   const db = makeDb();
   const offices = db.offices as unknown as Record<string, Record<string, ReturnType<typeof row>>>;
-  offices["Tre"] = { Cy: row("3"), New: row("5") };
-  (db.overrides.canonicalMappings as Record<string, string>)["TRE:Cy"] = "canon_x";
-  offices.TRE.Cy.hidden = true;
+  offices["Tre"] = { "3": row("3", "Cy"), "5": row("5", "New") };
+  (db.overrides.canonicalMappings as Record<string, string>)["TRE:3"] = "canon_x";
+  offices.TRE["3"].hidden = true;
   assert.equal(adoptLegacyOffice(db, { name: "Tre", id: "10480" }, ["3", "5"], ["TRY Dig"], hash), "TRE");
   assert.equal(offices.TRE, undefined);
-  assert.equal(offices.Tre.Cy.hidden, true);
-  assert.ok(offices.Tre.New);
-  assert.ok(offices.Tre.Di, "legacy row for someone no longer listed is kept");
-  assert.equal(db.overrides.canonicalMappings["Tre:Cy"], "canon_x");
+  assert.equal(offices.Tre["3"].hidden, true);
+  assert.ok(offices.Tre["5"]);
+  assert.ok(offices.Tre["4"], "legacy row for someone no longer listed is kept");
+  assert.equal(db.overrides.canonicalMappings["Tre:3"], "canon_x");
 });
 
 test("re-keying keeps records already under the new ID: aliases are joined, names and snapshots kept", () => {
   const db = makeDb();
   const offices = db.offices as unknown as Record<string, Record<string, ReturnType<typeof row>>>;
-  offices["TRY Dig"] = { Ada: row("1", { workspaceId: "2263" }) };
+  offices["TRY Dig"] = { "1": row("1", "Ada", { workspaceId: "2263" }) };
   const previousNames = db.previousNames as Record<string, string[]>;
   const displayNames = db.overrides.displayNames as Record<string, string>;
   const snapshot = db.snapshot as Record<string, { displayName: string; memberships: string[] }>;

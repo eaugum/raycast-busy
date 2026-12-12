@@ -240,3 +240,17 @@ test("allOfficesFresh: every office fetched without error within the last minute
   assert.equal(allOfficesFresh(undefined, ["1"], now, 60_000), false);
   assert.equal(allOfficesFresh(file({ "1": fresh }), [], now, 60_000), false);
 });
+
+test("putOffice starts over for another account and tags the file", async () => {
+  const { putOffice, forAccount } = await import("../src/lib/bookings-store.ts");
+  const office = { fetchedAt: "t", othersHidden: false, entries: [], mine: [], capacity: {}, projects: {} };
+  const first = putOffice(undefined, "2026-12-12", "a", () => office, "t", "acc1");
+  assert.equal(first.accountId, "acc1");
+  const other = putOffice(first, "2026-12-12", "b", () => office, "t", "acc2");
+  assert.deepEqual(Object.keys(other.offices), ["b"]);
+  const same = putOffice(first, "2026-12-12", "b", () => office, "t", "acc1");
+  assert.deepEqual(Object.keys(same.offices).sort(), ["a", "b"]);
+  assert.equal(forAccount(first, "acc1"), first);
+  assert.equal(forAccount(first, "acc2"), undefined);
+  assert.equal(forAccount(first, undefined), undefined);
+});
