@@ -1,4 +1,4 @@
-import { Action, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
+import { Action, ActionPanel, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
 import { useEffect, useState } from "react";
 import { authErrorMessage } from "../lib/api";
 import { localDate, readBookings } from "../lib/bookings-store";
@@ -73,7 +73,11 @@ export default function TodaysBookings() {
     return (
       <Widget.Stats
         isLoading={false}
-        actions={<Action title="Open Extension Preferences" onAction={openExtensionPreferences} />}
+        actions={
+          <ActionPanel>
+            <Action title="Open Extension Preferences" onAction={openExtensionPreferences} />
+          </ActionPanel>
+        }
       >
         <Widget.EmptyState title="Add your Busy login" subtitle="Open the extension preferences" />
       </Widget.Stats>
@@ -83,7 +87,11 @@ export default function TodaysBookings() {
     return (
       <Widget.Stats
         isLoading={false}
-        actions={<Action title="Open Extension Preferences" onAction={openExtensionPreferences} />}
+        actions={
+          <ActionPanel>
+            <Action title="Open Extension Preferences" onAction={openExtensionPreferences} />
+          </ActionPanel>
+        }
       >
         <Widget.EmptyState title="Log in to Busy again" subtitle="Copy your login from app.busy.no again" />
       </Widget.Stats>
@@ -91,7 +99,7 @@ export default function TodaysBookings() {
   }
   if (state.kind === "empty") {
     return (
-      <Widget.Stats isLoading={false} actions={refreshAction}>
+      <Widget.Stats isLoading={false} actions={<ActionPanel>{refreshAction}</ActionPanel>}>
         <Widget.EmptyState title="No bookings fetched yet" subtitle="Refresh Busy Data" />
       </Widget.Stats>
     );
@@ -103,10 +111,10 @@ export default function TodaysBookings() {
     <Widget.Stats
       isLoading={false}
       actions={
-        <>
+        <ActionPanel>
           {timeline && <Action.OpenInBrowser title="Open My Timeline" url={timeline} onOpen={() => markUsed()} />}
           {refreshAction}
-        </>
+        </ActionPanel>
       }
     >
       <Widget.Stats.Item
