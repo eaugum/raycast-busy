@@ -50,3 +50,11 @@ test("chooseMembership: with all memberships inactive, still honours the default
   const inactiveB = { officeId: "B", active: false };
   assert.equal(chooseMembership([inactiveA, inactiveB], "B", "A"), inactiveB);
 });
+
+test("your own user wins over another account merged into you in the same office", () => {
+  const other = { officeId: "a", active: true, id: "other", mine: false };
+  const mine = { officeId: "a", active: true, id: "mine", mine: true };
+  assert.equal(chooseMembership([other, mine], "a").id, "mine");
+  assert.equal(chooseMembership([other, mine]).id, "mine");
+  assert.equal(chooseMembership([{ ...other, mine: undefined }], "a").id, "other");
+});
