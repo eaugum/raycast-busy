@@ -16,7 +16,7 @@ export default function ReviewUsers() {
 
   return (
     <List isLoading={isLoading} searchBarPlaceholder="Pick an office to review…">
-      <List.EmptyView icon={Icon.TwoPeople} title="No users yet" description="Run Refresh Busy Users first." />
+      <List.EmptyView icon={Icon.TwoPeople} title="No users yet" description="Run Refresh Busy Data first." />
       {offices.map((office) => {
         const users = db!.offices[office.name];
         const queue = Object.values(users).filter(inQueue).length;

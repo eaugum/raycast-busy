@@ -8,15 +8,23 @@ import {
   Toast,
   confirmAlert,
   open,
+  openExtensionPreferences,
   showToast,
   useNavigation,
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BusyAuthError } from "./lib/api";
+import { localDate, readBookings } from "./lib/bookings-store";
 import { timelineUrl } from "./lib/config";
+import { LoginError } from "./lib/login";
 import { getOffices, officeByName } from "./lib/offices";
+import type { PersonStatus } from "./lib/bookings-logic";
+import { PersonBookings, personBookings, statusOf } from "./lib/person-bookings";
 import {
+  bookingsFile,
   hasData,
+  hasEverRefreshed,
   idText,
   markUsed,
   openMembership,
@@ -24,6 +32,7 @@ import {
   refreshActiveOffice,
   refreshAll,
 } from "./lib/busy";
+import { LIFECYCLE_COLOR, PersonDetail, STATUS_COLOR } from "./components/person-detail";
 import {
   Database,
   Membership,
@@ -36,33 +45,68 @@ import {
 } from "./lib/store";
 import AddUser from "./add-user";
 
-type Filter = "active" | "all" | "hidden" | "gone" | `office:${string}`;
+type Filter = "active" | "all" | "hidden" | "gone" | "notBookedNow" | `office:${string}`;
 
-const LIFECYCLE_COLOR: Record<string, Color> = {
-  active: Color.Green,
-  inactive: Color.Orange,
-  left: Color.Red,
-  unknown: Color.SecondaryText,
-};
+/** The membership shown for a person and what we know about their day there. */
+interface PersonInfo {
+  main: Membership;
+  bookings: PersonBookings;
+}
 
 export default function SearchUsers() {
   useEffect(markUsed, []);
   const [filter, setFilter] = useState<Filter>("active");
   const [showDetail, setShowDetail] = useState(false);
   const { data: db, isLoading, revalidate, mutate } = usePromise(loadDatabase);
+  const today = localDate(new Date());
+  const saved = usePromise(async (date: string) => readBookings(bookingsFile(), date), [today]);
 
   // Keep the active office live: fetch its users every time the search opens.
   const live = usePromise(refreshActiveOffice, [], {
     onData: () => {
       revalidate();
     },
-    onError: (error) => console.error(error),
+    onError: (error) => {
+      console.error(error);
+      if (error instanceof BusyAuthError || error instanceof LoginError) {
+        showToast({
+          style: Toast.Style.Failure,
+          title: error instanceof LoginError ? "Busy login is not valid" : "Busy login expired",
+          message: error.message,
+          primaryAction: { title: "Open Extension Preferences", onAction: () => openExtensionPreferences() },
+        });
+      }
+    },
   });
   const activeOffice = live.data?.name ?? db?.lastActiveOffice;
   const activeOfficeId = live.data?.id ?? (activeOffice ? officeByName(activeOffice)?.id : undefined);
 
+  function reload() {
+    revalidate();
+    saved.revalidate();
+  }
+
+  // First run: no bookings and no full refresh yet, so fetch every office once.
+  // Waits for the live refresh, which must not run while the full refresh switches workspaces.
+  const firstRun = useRef(false);
+  useEffect(() => {
+    if (firstRun.current || saved.isLoading || saved.data || live.isLoading || live.error) return;
+    if (hasEverRefreshed()) return;
+    firstRun.current = true;
+    refreshAll({ background: false }).then(reload);
+  }, [saved.isLoading, saved.data, live.isLoading, live.error]);
+
   const people = useMemo(() => (db ? buildPeople(db) : []), [db]);
-  const visible = useMemo(() => filterPeople(people, filter), [people, filter]);
+  const info = useMemo(() => {
+    const now = new Date();
+    return new Map<string, PersonInfo>(
+      people.map((p) => {
+        const main = preferredMembership(p, db, activeOfficeId);
+        return [p.id, { main, bookings: personBookings(saved.data, main, p.isMe, now) }];
+      }),
+    );
+  }, [people, db, activeOfficeId, saved.data]);
+  const visible = useMemo(() => filterPeople(people, filter, info), [people, filter, info]);
   const mine = visible.filter((p) => p.isMe);
   const others = visible.filter((p) => !p.isMe);
 
@@ -71,11 +115,11 @@ export default function SearchUsers() {
     await showToast({ style: Toast.Style.Success, title: message });
   }
 
-  const shared = { db, activeOffice, activeOfficeId, showDetail, setShowDetail, change, reload: revalidate, people };
+  const shared = { db, activeOffice, showDetail, setShowDetail, change, reload, people };
 
   return (
     <List
-      isLoading={isLoading || live.isLoading}
+      isLoading={isLoading || live.isLoading || saved.isLoading}
       isShowingDetail={showDetail && visible.length > 0}
       searchBarPlaceholder="Search people in Busy…"
       searchBarAccessory={<FilterDropdown onChange={setFilter} />}
@@ -87,7 +131,7 @@ export default function SearchUsers() {
           description="Refresh to fetch users from every office."
           actions={
             <ActionPanel>
-              <RefreshAllAction onDone={revalidate} />
+              <RefreshAllAction onDone={reload} />
             </ActionPanel>
           }
         />
@@ -97,23 +141,28 @@ export default function SearchUsers() {
       {mine.length > 0 && (
         <List.Section title="Me">
           {mine.map((person) => (
-            <PersonItem key={person.id} person={person} {...shared} />
+            <PersonItem key={person.id} person={person} info={info.get(person.id)!} {...shared} />
           ))}
         </List.Section>
       )}
       <List.Section title="People" subtitle={String(others.length)}>
         {others.map((person) => (
-          <PersonItem key={person.id} person={person} {...shared} />
+          <PersonItem key={person.id} person={person} info={info.get(person.id)!} {...shared} />
         ))}
       </List.Section>
     </List>
   );
 }
 
-function filterPeople(people: Person[], filter: Filter): Person[] {
+function filterPeople(people: Person[], filter: Filter, info: Map<string, PersonInfo>): Person[] {
   switch (filter) {
     case "active":
       return people.filter((p) => p.isVisible || p.isMe);
+    case "notBookedNow":
+      return people.filter((p) => {
+        const bookings = info.get(p.id)?.bookings;
+        return (p.isVisible || p.isMe) && bookings !== undefined && statusOf(bookings).kind === "notBooked";
+      });
     case "all":
       return people;
     case "hidden":
@@ -137,6 +186,7 @@ function FilterDropdown({ onChange }: { onChange: (f: Filter) => void }) {
         <List.Dropdown.Item title="Everyone" value="all" icon={Icon.TwoPeople} />
         <List.Dropdown.Item title="Hidden by Me" value="hidden" icon={Icon.EyeDisabled} />
         <List.Dropdown.Item title="Inactive or Left" value="gone" icon={Icon.PersonLines} />
+        <List.Dropdown.Item title="Not Booked Now" value="notBookedNow" icon={Icon.Circle} />
       </List.Dropdown.Section>
       <List.Dropdown.Section title="Office">
         {getOffices().map((o) => (
@@ -149,34 +199,28 @@ function FilterDropdown({ onChange }: { onChange: (f: Filter) => void }) {
 
 interface ItemProps {
   person: Person;
+  info: PersonInfo;
   db?: Database;
   people: Person[];
   activeOffice?: string;
-  activeOfficeId?: string;
   showDetail: boolean;
   setShowDetail: (fn: (v: boolean) => boolean) => void;
   change: (run: (db: Database) => void, message: string) => Promise<void>;
   reload: () => void;
 }
 
-function PersonItem({
-  person,
-  db,
-  people,
-  activeOffice,
-  activeOfficeId,
-  showDetail,
-  setShowDetail,
-  change,
-  reload,
-}: ItemProps) {
-  const main = preferredMembership(person, db, activeOfficeId);
+function PersonItem({ person, info, db, people, activeOffice, showDetail, setShowDetail, change, reload }: ItemProps) {
+  const { main, bookings } = info;
+  const status = statusOf(bookings);
   const isHidden = person.memberships.every((m) => m.user.hidden);
   const isMerged = person.memberships.some((m) => db?.overrides.canonicalMappings[`${m.office}:${m.name}`]);
 
   const accessories: List.Item.Accessory[] = showDetail
-    ? []
+    ? status.kind === "none"
+      ? []
+      : [{ icon: { source: Icon.CircleFilled, tintColor: STATUS_COLOR[status.kind] }, tooltip: statusTooltip(status) }]
     : [
+        ...statusAccessories(status),
         ...person.memberships.map((m) => ({
           tag: {
             value: m.office,
@@ -199,7 +243,7 @@ function PersonItem({
       icon={person.isMe ? Icon.PersonCircle : Icon.Person}
       keywords={[...person.previousNames, ...person.sourceNames, ...person.memberships.map((m) => m.userId)]}
       accessories={accessories}
-      detail={<PersonDetail person={person} activeOffice={activeOffice} activeOfficeId={activeOfficeId} db={db} />}
+      detail={<PersonDetail person={person} main={main} bookings={bookings} activeOffice={activeOffice} db={db} />}
       actions={
         <ActionPanel>
           <ActionPanel.Section>
@@ -315,6 +359,24 @@ function PersonItem({
   );
 }
 
+function statusAccessories(status: PersonStatus): List.Item.Accessory[] {
+  switch (status.kind) {
+    case "booked":
+      return [{ text: status.label }, { text: `until ${status.until}` }];
+    case "notBooked":
+      return [{ text: { value: "Not booked", color: Color.SecondaryText } }];
+    case "onLeave":
+      return [{ tag: { value: "On leave", color: Color.Purple } }];
+    case "none":
+      return [];
+  }
+}
+
+function statusTooltip(status: Exclude<PersonStatus, { kind: "none" }>): string {
+  if (status.kind === "booked") return `${status.label} until ${status.until}`;
+  return status.kind === "notBooked" ? "Not booked" : "On leave";
+}
+
 function setHidden(db: Database, person: Person, hidden: boolean) {
   for (const m of person.memberships) {
     changeOfficeUser(db, m.office, m.userId, (u) => {
@@ -368,7 +430,7 @@ function MergePicker({ source, people, change }: { source: Person; people: Perso
 function RefreshAllAction({ onDone }: { onDone: () => void }) {
   return (
     <Action
-      title="Refresh Users from All Offices"
+      title="Refresh All Offices"
       icon={Icon.ArrowClockwise}
       shortcut={Keyboard.Shortcut.Common.Refresh}
       onAction={async () => {
@@ -377,97 +439,4 @@ function RefreshAllAction({ onDone }: { onDone: () => void }) {
       }}
     />
   );
-}
-
-const RAW_LABELS: Record<string, string> = {
-  email: "Email",
-  phone: "Phone",
-  phoneNumber: "Phone",
-  mobile: "Mobile",
-  title: "Title",
-  jobTitle: "Title",
-  position: "Position",
-  role: "Role",
-  employeeCode: "Employee Code",
-  startDate: "Start Date",
-  endDate: "End Date",
-  isAdmin: "Admin",
-};
-const RAW_SKIP = new Set(["id", "displayName", "active", "workspaceId", "accountId"]);
-
-function PersonDetail({
-  person,
-  activeOffice,
-  activeOfficeId,
-  db,
-}: {
-  person: Person;
-  activeOffice?: string;
-  activeOfficeId?: string;
-  db?: Database;
-}) {
-  const main = preferredMembership(person, db, activeOfficeId);
-  const raw = main.user.raw ?? {};
-  const known = Object.entries(raw).filter(([k]) => RAW_LABELS[k]);
-  const other = Object.entries(raw).filter(([k]) => !RAW_LABELS[k] && !RAW_SKIP.has(k));
-  const email = typeof raw.email === "string" ? raw.email : undefined;
-  const refreshed = db?.refreshedAt[main.office];
-
-  return (
-    <List.Item.Detail
-      markdown={`## ${person.displayName}${person.isMe ? " (you)" : ""}`}
-      metadata={
-        <List.Item.Detail.Metadata>
-          {person.memberships.map((m) => (
-            <MembershipRow key={`${m.office}:${m.userId}`} membership={m} isActive={m.office === activeOffice} />
-          ))}
-          {person.previousNames.length > 0 && (
-            <List.Item.Detail.Metadata.Label title="Former Names" text={person.previousNames.join(", ")} />
-          )}
-          {person.duplicateGroupId && (
-            <List.Item.Detail.Metadata.Label title="Matched by" text="Same name in several offices" icon={Icon.Link} />
-          )}
-          {person.hasNameConflict && (
-            <List.Item.Detail.Metadata.Label
-              title="Merged Names"
-              text={person.sourceNames.join(" / ")}
-              icon={Icon.Warning}
-            />
-          )}
-          <List.Item.Detail.Metadata.Separator />
-          {email && <List.Item.Detail.Metadata.Link title="Email" text={email} target={`mailto:${email}`} />}
-          {known
-            .filter(([k]) => k !== "email")
-            .map(([k, v]) => (
-              <List.Item.Detail.Metadata.Label key={k} title={RAW_LABELS[k]} text={formatValue(v)} />
-            ))}
-          {other.map(([k, v]) => (
-            <List.Item.Detail.Metadata.Label key={k} title={k} text={formatValue(v)} />
-          ))}
-          <List.Item.Detail.Metadata.Separator />
-          <List.Item.Detail.Metadata.Label
-            title="Data From"
-            text={refreshed ? `${main.office}, ${new Date(refreshed).toLocaleString("nb-NO")}` : "Added by hand"}
-          />
-        </List.Item.Detail.Metadata>
-      }
-    />
-  );
-}
-
-function MembershipRow({ membership: m, isActive }: { membership: Membership; isActive: boolean }) {
-  return (
-    <List.Item.Detail.Metadata.TagList title={`${m.office}${isActive ? " (active)" : ""}`}>
-      <List.Item.Detail.Metadata.TagList.Item text={`User ${m.userId}`} />
-      <List.Item.Detail.Metadata.TagList.Item text={m.user.lifecycle} color={LIFECYCLE_COLOR[m.user.lifecycle]} />
-      {m.user.hidden && <List.Item.Detail.Metadata.TagList.Item text="hidden" color={Color.SecondaryText} />}
-      {m.user.manual && <List.Item.Detail.Metadata.TagList.Item text="added by hand" color={Color.Blue} />}
-    </List.Item.Detail.Metadata.TagList>
-  );
-}
-
-function formatValue(value: string | number | boolean): string {
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleString("nb-NO");
-  return String(value);
 }

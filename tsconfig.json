@@ -13,6 +13,7 @@
     "jsx": "react-jsx",
     "resolveJsonModule": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   }
 }
