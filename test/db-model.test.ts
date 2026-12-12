@@ -7,7 +7,7 @@ const offices = [
   { name: "Tre", id: "20", myUserId: "9" },
 ];
 
-test("two users with the same name in one office are both kept", () => {
+test("two users with the same name in one office are both kept, as one person", () => {
   const rows = mergeOfficeUsers(undefined, [
     { id: 1, displayName: "Ola Nordmann", active: true },
     { id: 2, displayName: "Ola Nordmann", active: true },
@@ -15,11 +15,11 @@ test("two users with the same name in one office are both kept", () => {
   assert.deepEqual(Object.keys(rows).sort(), ["1", "2"]);
   const db = { ...emptyDatabase(), offices: { Oslo: rows } };
   const people = buildPeople(db, offices);
-  assert.equal(people.length, 2);
-  assert.deepEqual(people.map((p) => p.memberships[0].userId).sort(), ["1", "2"]);
+  assert.equal(people.length, 1);
+  assert.deepEqual(people[0].memberships.map((m) => m.userId).sort(), ["1", "2"]);
 });
 
-test("same-name users in one office stay apart even when the name is also in another office", () => {
+test("Not the Same Person splits same-name users", () => {
   const db = {
     ...emptyDatabase(),
     offices: {
@@ -30,9 +30,9 @@ test("same-name users in one office stay apart even when the name is also in ano
       Tre: mergeOfficeUsers(undefined, [{ id: 3, displayName: "Ola", active: true }]),
     },
   };
-  const people = buildPeople(db, offices);
-  assert.equal(people.length, 2);
-  assert.ok(people.every((p) => new Set(p.memberships.map((m) => m.office)).size === p.memberships.length));
+  assert.equal(buildPeople(db, offices).length, 1);
+  db.overrides.ignoreNormalizedNames = ["ola"];
+  assert.equal(buildPeople(db, offices).length, 3);
 });
 
 test("a rename keeps choices and records the former name", () => {
