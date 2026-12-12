@@ -85,3 +85,22 @@ test("adopts into an office that already has rows, keeping hidden flags and merg
   assert.ok(offices.Tre.Di, "legacy row for someone no longer listed is kept");
   assert.equal(db.overrides.canonicalMappings["Tre:Cy"], "canon_x");
 });
+
+test("re-keying keeps records already under the new ID: aliases are joined, names and snapshots kept", () => {
+  const db = makeDb();
+  const offices = db.offices as unknown as Record<string, Record<string, ReturnType<typeof row>>>;
+  offices["TRY Dig"] = { Ada: row("1", { workspaceId: "2263" }) };
+  const previousNames = db.previousNames as Record<string, string[]>;
+  const displayNames = db.overrides.displayNames as Record<string, string>;
+  const snapshot = db.snapshot as Record<string, { displayName: string; memberships: string[] }>;
+  previousNames["canon_TRY Dig:1"] = ["Ada L."];
+  displayNames["canon_TRY Dig:2"] = "Bobby";
+  snapshot["canon_TRY Dig:1"] = { displayName: "Ada Lovelace", memberships: ["TRY Dig:1"] };
+
+  assert.equal(adoptLegacyOffice(db, { name: "TRY Dig", id: "2263" }, ["1", "2"], ["Tre"], hash), "Oslo");
+  assert.deepEqual(db.previousNames, { "canon_TRY Dig:1": ["Ada L.", "Adda"] });
+  assert.deepEqual(db.overrides.displayNames, { "canon_TRY Dig:2": "Bobby" });
+  assert.deepEqual(db.snapshot, {
+    "canon_TRY Dig:1": { displayName: "Ada Lovelace", memberships: ["TRY Dig:1"] },
+  });
+});

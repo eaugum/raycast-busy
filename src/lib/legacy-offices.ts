@@ -72,10 +72,17 @@ function renameOffice(db: Database, from: string, to: string, hash: (value: stri
   for (const row of Object.values(rows)) {
     changed[hash(`${from}:${row.id}`, "canon_")] = hash(`${to}:${row.id}`, "canon_");
   }
-  for (const record of [db.previousNames, db.overrides.displayNames, db.snapshot] as Record<string, unknown>[]) {
-    for (const [oldId, newId] of Object.entries(changed)) {
+  // Records already under the new ID (from an earlier refresh) are kept: aliases are joined,
+  // and a display name or snapshot already there wins.
+  for (const [oldId, newId] of Object.entries(changed)) {
+    if (oldId in db.previousNames) {
+      const aliases = new Set([...(db.previousNames[newId] ?? []), ...db.previousNames[oldId]]);
+      db.previousNames[newId] = [...aliases].sort();
+      delete db.previousNames[oldId];
+    }
+    for (const record of [db.overrides.displayNames, db.snapshot] as Record<string, unknown>[]) {
       if (!(oldId in record)) continue;
-      record[newId] = record[oldId];
+      record[newId] ??= record[oldId];
       delete record[oldId];
     }
   }
