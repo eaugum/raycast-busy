@@ -216,9 +216,17 @@ function PersonItem({ person, info, db, people, activeOffice, showDetail, setSho
   const isMerged = person.memberships.some((m) => db?.overrides.canonicalMappings[`${m.office}:${m.name}`]);
 
   const accessories: List.Item.Accessory[] = showDetail
-    ? status.kind === "none"
-      ? []
-      : [{ icon: { source: Icon.CircleFilled, tintColor: STATUS_COLOR[status.kind] }, tooltip: statusTooltip(status) }]
+    ? [
+        ...(status.kind === "none"
+          ? []
+          : [
+              {
+                icon: { source: Icon.CircleFilled, tintColor: STATUS_COLOR[status.kind] },
+                tooltip: statusTooltip(status),
+              },
+            ]),
+        { tag: main.office },
+      ]
     : [
         ...statusAccessories(status),
         ...person.memberships.map((m) => ({
