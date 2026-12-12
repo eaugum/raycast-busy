@@ -26,7 +26,7 @@
       "name": "open-my-profile",
       "title": "Open My Busy Profile",
       "subtitle": "Busy",
-      "description": "Open your own timeline in the active Busy workspace.",
+      "description": "Open your own timeline in your default Busy office.",
       "mode": "no-view"
     },
     {
