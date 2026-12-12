@@ -25,7 +25,7 @@ import {
 import { Office, timelineUrl } from "./config";
 import { adoptLegacyOffice } from "./legacy-offices";
 import { chooseMembership } from "./membership";
-import { runRefreshLoop } from "./refresh-loop";
+import { type UseMarks, runRefreshLoop, stopDecision } from "./refresh-loop";
 import { ensureOffices, getOffices, officeByName, syncOffices } from "./offices";
 import {
   Database,
@@ -52,7 +52,17 @@ export async function getActiveOffice(): Promise<Office | undefined> {
   return office;
 }
 
+/**
+ * Switches Busy because you asked to (Switch Busy Workspace, opening a person, Open My Busy
+ * Profile). A background refresh running now stops and leaves Busy where you put it.
+ */
 export async function switchOffice(office: Office): Promise<boolean> {
+  markUserSwitched();
+  return switchOfficeQuietly(office);
+}
+
+/** Switches Busy for a refresh, which goes back to the default office by itself. */
+async function switchOfficeQuietly(office: Office): Promise<boolean> {
   const switched = await switchToOffice(office);
   await updateDatabase((db) => {
     db.lastActiveOffice = office.name;
@@ -170,6 +180,7 @@ export function hasData(db: Database): boolean {
 /** Shared by all commands and the widget (no namespace), so they see the same keys. */
 const state = new Cache();
 const LAST_USED_KEY = "lastUsedAt";
+const USER_SWITCHED_KEY = "userSwitchedAt";
 const LOCK_KEY = "refreshLock";
 const EVER_REFRESHED_KEY = "everRefreshed";
 const LOCK_STALE_MS = 2 * 60_000;
@@ -184,9 +195,23 @@ export function markUsed(): void {
   state.set(LAST_USED_KEY, String(Date.now()));
 }
 
-export function lastUsedAt(): number | undefined {
-  const value = Number(state.get(LAST_USED_KEY));
+function timestamp(key: string): number | undefined {
+  const value = Number(state.get(key));
   return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+export function lastUsedAt(): number | undefined {
+  return timestamp(LAST_USED_KEY);
+}
+
+/** Notes that you switched workspace yourself, so a running refresh leaves Busy there. */
+function markUserSwitched(): void {
+  state.set(USER_SWITCHED_KEY, String(Date.now()));
+}
+
+/** Both marks a background refresh watches: any use, and switches you made yourself. */
+function useMarks(): UseMarks {
+  return { usedAt: lastUsedAt(), switchedAt: timestamp(USER_SWITCHED_KEY) };
 }
 
 /** A full refresh has finished at least once with at least one office fetched. */
@@ -285,20 +310,20 @@ async function refreshEverything(
       ? getDefaultOffice(await loadDatabase(), offices, active?.id)
       : await ensureDefaultOffice(active?.id);
     const today = localDate(new Date());
-    // In the background, you using the extension (even switching workspace) stops the run,
-    // and Busy is then left where you put it.
-    const usedAtStart = lastUsedAt();
+    // In the background, you using the extension stops the run before the next office and
+    // it goes back to the default office; a workspace switch you made yourself is left alone.
+    const marksAtStart = useMarks();
 
     let total = 0;
     const failed = await runRefreshLoop(offices, home?.id ?? "", {
-      shouldStop: background ? () => lastUsedAt() !== usedAtStart : undefined,
+      shouldStop: background ? () => stopDecision(marksAtStart, useMarks()) : undefined,
       onStart: (office, index, count) => {
         lock = String(Date.now()); // still alive: a long run must not look stale
         state.set(LOCK_KEY, lock);
         onProgress?.(`${office.name} (${index + 1}/${count})`);
       },
       switchTo: async (office) => {
-        await switchOffice(office);
+        await switchOfficeQuietly(office);
       },
       fetchOffice: async (office) => {
         const me = await fetchMe();
