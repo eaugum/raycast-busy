@@ -4,9 +4,11 @@ import {
   Color,
   Icon,
   Keyboard,
+  LaunchType,
   List,
   Toast,
   confirmAlert,
+  launchCommand,
   open,
   openExtensionPreferences,
   showToast,
@@ -45,6 +47,9 @@ import {
 } from "./lib/store";
 import AddUser from "./add-user";
 
+/** How long the search keeps reloading after starting the first full refresh. */
+const FIRST_RUN_POLL_MS = 3 * 60_000;
+
 type Filter = "active" | "all" | "hidden" | "gone" | "notBookedNow" | `office:${string}`;
 
 /** The membership shown for a person and what we know about their day there. */
@@ -78,7 +83,8 @@ export default function SearchUsers() {
   // Keep the active office live: fetch its users every time the search opens.
   const live = usePromise(refreshActiveOffice, [], {
     onData: () => {
-      revalidate();
+      // It may also have saved the active office's bookings.
+      reload();
     },
     onError: (error) => {
       console.error(error);
@@ -95,15 +101,31 @@ export default function SearchUsers() {
     saved.revalidate();
   }
 
-  // First run: no bookings and no full refresh yet, so fetch every office once.
-  // Waits for the live refresh, which must not run while the full refresh switches workspaces.
+  // First run: no full refresh yet, so fetch every office once. It runs as the Refresh Busy
+  // Data command, since running that command (not code calling refreshAll) is what Raycast
+  // may count as turning its background refresh on. Waits for the live refresh, which must
+  // not run while the full refresh switches workspaces.
   const firstRun = useRef(false);
+  const poll = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  useEffect(() => () => clearInterval(poll.current), []);
   useEffect(() => {
-    if (firstRun.current || saved.isLoading || saved.data || live.isLoading || live.error) return;
-    if (hasEverRefreshed()) return;
+    if (firstRun.current || live.isLoading || live.error || hasEverRefreshed()) return;
     firstRun.current = true;
-    refreshAll({ background: false }).then(reload);
-  }, [saved.isLoading, saved.data, live.isLoading, live.error]);
+    launchCommand({ name: "refresh-busy-data", type: LaunchType.UserInitiated })
+      .then(() => {
+        // The command runs on its own: pick up what it saves, office by office.
+        const startedAt = Date.now();
+        poll.current = setInterval(() => {
+          reload();
+          if (Date.now() - startedAt > FIRST_RUN_POLL_MS) clearInterval(poll.current);
+        }, 5_000);
+      })
+      .catch((error) => {
+        // The command is disabled: fetch here instead.
+        console.error(error);
+        refreshAll({ background: false }).then(reload);
+      });
+  }, [live.isLoading, live.error]);
 
   const people = useMemo(() => (db ? buildPeople(db) : []), [db]);
   const info = useMemo(() => {

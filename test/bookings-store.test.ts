@@ -9,6 +9,7 @@ import {
   detectOthersHidden,
   localDate,
   nextDay,
+  officeBookingsStale,
   parseEntries,
   parsePlanner,
   parseProjects,
@@ -198,4 +199,24 @@ test("parseProjects: maps project id to name", () => {
     "12": "Brand",
   });
   assert.deepEqual(parseProjects(undefined), {});
+});
+
+test("officeBookingsStale: missing file or office is stale", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  assert.equal(officeBookingsStale(undefined, "9", now), true);
+  const file: BookingsFile = { date: "2026-12-12", fetchedAt: "2026-12-12T11:00:00Z", offices: {} };
+  assert.equal(officeBookingsStale(file, "9", now), true);
+});
+
+test("officeBookingsStale: the office's own fetchedAt decides, 2 hours by default", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const file = (fetchedAt: string): BookingsFile => ({
+    date: "2026-12-12",
+    fetchedAt: "2026-12-12T11:59:00Z",
+    offices: { "9": office({ fetchedAt }) },
+  });
+  assert.equal(officeBookingsStale(file("2026-12-12T10:00:00Z"), "9", now), false);
+  assert.equal(officeBookingsStale(file("2026-12-12T09:59:59Z"), "9", now), true);
+  assert.equal(officeBookingsStale(file("not a date"), "9", now), true);
+  assert.equal(officeBookingsStale(file("2026-12-12T11:30:00Z"), "9", now, 10 * 60_000), true);
 });

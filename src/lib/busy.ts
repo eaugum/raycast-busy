@@ -17,6 +17,7 @@ import {
   type OfficeBookings,
   detectOthersHidden,
   localDate,
+  officeBookingsStale,
   putOffice,
   readBookings,
   writeBookings,
@@ -106,7 +107,9 @@ async function applyOfficeUsers(office: Office, offices: Office[]): Promise<numb
 
 /**
  * Fetches users of the office that is active right now. Needs no workspace switch,
- * so the search runs it every time it opens to keep that office live.
+ * so the search runs it every time it opens to keep that office live. When that office's
+ * bookings are missing or older than 2 hours (background refresh is off or failing),
+ * it fetches them too, still without switching.
  */
 export async function refreshActiveOffice(): Promise<Office | undefined> {
   const office = await fetchActiveOffice();
@@ -114,6 +117,9 @@ export async function refreshActiveOffice(): Promise<Office | undefined> {
   syncOffices().catch((error) => console.error("Could not update offices", error));
   await ensureDefaultOffice(office.id);
   await applyOfficeUsers(office, getOffices());
+  await refreshActiveBookings(office).catch((error) =>
+    console.error(`Could not fetch bookings for ${office.name}`, error),
+  );
   return office;
 }
 
@@ -235,6 +241,25 @@ async function fetchOfficeBookings(
     capacity: planner.value,
     projects: projects.value,
   };
+}
+
+/** Today's bookings for the active office, when the saved ones are stale. Never switches workspace. */
+async function refreshActiveBookings(office: Office): Promise<void> {
+  const today = localDate(new Date());
+  if (!officeBookingsStale(readBookings(bookingsFile(), today), office.id, Date.now())) return;
+  // A full refresh holds the lock while it switches workspaces: leave it to that one.
+  const lock = takeLock();
+  if (!lock) return;
+  try {
+    const me = await fetchMe();
+    if (me.activeWorkspaceId !== office.id) return;
+    const bookings = await fetchOfficeBookings(office, today, me.canViewOthersTimeline);
+    // If the workspace changed meanwhile, the answers may not be this office's.
+    if ((await fetchMe()).activeWorkspaceId !== office.id) return;
+    saveOffice(today, office.id, () => bookings);
+  } finally {
+    releaseLock(lock);
+  }
 }
 
 function saveOffice(today: string, officeId: string, update: (previous?: OfficeBookings) => OfficeBookings) {

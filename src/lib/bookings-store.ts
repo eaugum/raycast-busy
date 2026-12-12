@@ -73,6 +73,25 @@ export function readBookings(file: string, today: string): BookingsFile | undefi
   }
 }
 
+/** Bookings older than this mean the background refresh is not keeping them fresh. */
+export const STALE_BOOKINGS_MS = 2 * 60 * 60_000;
+
+/**
+ * True when `officeId` has no bookings for today in `file` (already read for today), or
+ * they were fetched more than `maxAgeMs` before `now`.
+ */
+export function officeBookingsStale(
+  file: BookingsFile | undefined,
+  officeId: string,
+  now: number,
+  maxAgeMs = STALE_BOOKINGS_MS,
+): boolean {
+  const office = file?.offices[officeId];
+  if (!office) return true;
+  const at = Date.parse(office.fetchedAt);
+  return !Number.isFinite(at) || now - at > maxAgeMs;
+}
+
 let tmpCounter = 0;
 
 /** Writes the whole file at once, so a reader never sees half of it. */
