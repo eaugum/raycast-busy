@@ -68,6 +68,8 @@ export async function ensureDefaultOffice(activeId?: string): Promise<Office | u
   const db = await loadDatabase();
   const office = getDefaultOffice(db, offices, activeId);
   if (!office || offices.length < 2 || offices.some((o) => o.id === db.defaultOfficeId)) return office;
+  // Without the active office the pick is just the first one: use it, but do not save it.
+  if (activeId === undefined) return office;
 
   await updateDatabase((d) => {
     setDefaultOffice(d, office.id);
